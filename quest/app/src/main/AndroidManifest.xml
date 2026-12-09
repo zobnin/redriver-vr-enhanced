@@ -21,7 +21,7 @@
                 <category android:name="com.oculus.intent.category.VR_HOME_LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".DriveActivity" android:taskAffinity="${applicationId}.game" android:exported="true" android:launchMode="singleTask"
+        <activity android:name=".DriveActivity" android:process=":game" android:taskAffinity="${applicationId}.game" android:exported="true" android:launchMode="singleTask"
             android:screenOrientation="landscape" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
