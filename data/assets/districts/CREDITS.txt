@@ -1,0 +1,34 @@
+District ambience in REDRIVER2 for desktop and Quest
+
+park.wav, shops.wav and avenue.wav
+Original recordings by Gregor Quendel (www.gregorquendel.com), from Free General Ambience Sounds
+https://opengameart.org/content/free-general-ambience-sounds
+Park: City Ambience - Park - Spring - With Birds Cars And Planes
+Shops: Crowd - Mall Ambience
+Avenue: City Ambience - Traffic - Street - Cars And Tram
+The original recordings and these edited loops are licensed under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+Edits for this port: excerpts, mono downmix, filtering, resampling, gain and loop crossfades.
+
+industry.wav
+Factory ambiance by yd
+https://opengameart.org/content/factory-ambiance
+Released under CC0 1.0. Edited into a filtered mono loop.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+conversation-1.wav through conversation-6.wav
+Original lines written for this port, synthesized with Piper using two voices
+from the LibriTTS-R medium model; high-pass filtered and normalized for spatial playback.
+Model by the Piper project, trained on LibriTTS-R (CC BY 4.0).
+https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD
+https://www.openslr.org/141/
+
+canopy-wind.wav, cycle-bell.wav, door-latch.wav and cart-rattle.wav
+Original synthesized effects made for this port.
+
+gunshot-1.wav, gunshot-2.wav and gunshot-3.wav
+Gunshot Sounds, cz.wav, by Vincent Sevedge (Tabasco), copyright 2009.
+https://opengameart.org/content/gunshot-sounds
+Creative Commons Attribution 3.0 Unported, as credited in the source archive.
+https://creativecommons.org/licenses/by/3.0/
+Three single shots excerpted, mixed to mono, equalized, faded and peak normalized.

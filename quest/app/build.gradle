@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' version '9.1.1' }
+
+// Only port-owned ambience and third-party notices are packaged. Disc imports live in app storage.
+def portAssets = tasks.register('preparePortAssets', Sync) {
+    from('../../data/assets') { include 'districts/*.wav', 'districts/CREDITS.txt' }
+    from('../../.deps/notices') { include '*.txt'; exclude 'Redriver-ReExtended.txt' }
+    from('../../src_rebuild/driver1/converter/LICENSE') { rename { 'Redriver-ReExtended.txt' } }
+    into layout.buildDirectory.dir('generated/portAssets')
+}
+
+android {
+    namespace 'io.github.opendriver2.quest'
+    compileSdk 36
+    ndkVersion '29.0.14206865'
+    defaultConfig {
+        applicationId 'io.github.opendriver2.quest'
+        minSdk 32
+        targetSdk 32
+        versionCode 1
+        versionName '0.1'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild.cmake { targets 'main', 'gamedisc'; arguments '-DANDROID_STL=c++_shared' }
+    }
+    externalNativeBuild.cmake { path file('../CMakeLists.txt'); version '3.22.1' }
+    packaging.jniLibs.useLegacyPackaging = true // SDL loads libmain by its filesystem path.
+    sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/portAssets')])
+    sourceSets.main.java.srcDir '../../.deps/SDL/android-project/app/src/main/java'
+}
+
+tasks.named('preBuild').configure { dependsOn portAssets }

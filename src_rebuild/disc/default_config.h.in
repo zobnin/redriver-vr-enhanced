@@ -1,0 +1,2 @@
+#pragma once
+constexpr char driver2DefaultConfig[] = R"DR2CONFIG(@driver2_config@)DR2CONFIG";

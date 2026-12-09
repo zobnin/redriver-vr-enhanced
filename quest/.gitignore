@@ -1,0 +1,7 @@
+.deps/
+.gradle/
+**/build/
+**/.cxx/
+local.properties
+__pycache__/
+*.hprof

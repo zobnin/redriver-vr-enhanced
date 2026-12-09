@@ -1,0 +1,32 @@
+# Both presenters compile precisely the same game, PsyCross patch and enhancements.
+set(src "${CMAKE_CURRENT_LIST_DIR}/../src_rebuild")
+set(dep "${CMAKE_CURRENT_LIST_DIR}/../.deps")
+if(NOT EXISTS "${dep}/PsyCross/src/PsyX_main.cpp" OR NOT EXISTS "${dep}/reactphysics3d/CMakeLists.txt")
+    message(FATAL_ERROR "Run tools/prepare-enhancements.sh first (quest/prepare.sh for Android).")
+endif()
+add_subdirectory("${dep}/reactphysics3d" reactphysics3d)
+target_compile_options(reactphysics3d PRIVATE -O2)
+
+function(add_enhanced_game target)
+    file(GLOB_RECURSE psy_sources CONFIGURE_DEPENDS "${dep}/PsyCross/src/*.c" "${dep}/PsyCross/src/*.C" "${dep}/PsyCross/src/*.cpp")
+    file(GLOB_RECURSE game_sources CONFIGURE_DEPENDS "${src}/Game/*.c" "${src}/utils/*.c" "${src}/utils/*.cpp")
+    file(GLOB_RECURSE features CONFIGURE_DEPENDS "${src}/enhancements/*.cpp")
+    file(GLOB driver1_runtime CONFIGURE_DEPENDS "${src}/driver1/runtime/*.cpp")
+    set_source_files_properties(${game_sources} PROPERTIES LANGUAGE CXX)
+    target_sources(${target} PRIVATE ${psy_sources} ${game_sources} ${features} ${driver1_runtime} "${src}/redriver2_psxpc.cpp")
+    target_include_directories(${target} PRIVATE "${src}" "${src}/Game" "${dep}/PsyCross/include" "${src}/enhancements")
+    # On Linux PsyQ’s strings.h shadows the POSIX declaration of strcasecmp.
+    if(ANDROID)
+        target_include_directories(${target} PRIVATE "${dep}/PsyCross/include/psx")
+    else()
+        target_compile_options(${target} PRIVATE "-idirafter${dep}/PsyCross/include/psx")
+    endif()
+    foreach(subsystem actors audio city physics presentation profiling render traffic)
+        target_include_directories(${target} PRIVATE "${src}/enhancements/${subsystem}")
+    endforeach()
+    target_compile_definitions(${target} PRIVATE REDRIVER2_ENHANCED NTSC_VERSION=1)
+    target_compile_options(${target} PRIVATE -fsigned-char -fno-strict-aliasing
+        $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c++11-narrowing;-Wno-writable-strings>
+        $<$<CXX_COMPILER_ID:GNU>:-fpermissive;-Wno-narrowing;-Wno-write-strings>)
+    target_link_libraries(${target} PRIVATE ReactPhysics3D::reactphysics3d)
+endfunction()

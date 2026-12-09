@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name" translatable="false">REDRIVER: VR ENHANCED</string>
+    <string name="instructions">Copy your PlayStation BIN, IMG or ISO files to Downloads. Select both Driver 2 discs in either order. To add Driver, select its US disc after installing Driver 2 disc 1.</string>
+    <string name="installed">Installed</string>
+    <string name="missing">Missing</string>
+    <string name="disc_status">Driver 2 · Disc 1 — %1$s\nDriver 2 · Disc 2 — %2$s\nDriver (USA) — %3$s</string>
+    <string name="pick_d2">Select Driver 2 discs</string>
+    <string name="pick_d1">Select Driver (USA)</string>
+    <string name="play_game">Play</string>
+    <string name="choose_source">Choose a disc image</string>
+    <string name="browse">Browse device files…</string>
+    <string name="folder_hint">You can also copy images by USB into %1$s and select them here.</string>
+    <string name="picker_missing">The system file picker is unavailable. Copy your images to %1$s, then select a disc again.</string>
+    <string name="importing">Importing %1$s (%2$d/%3$d)…</string>
+    <string name="converting_driver">Preparing %1$s. Converting the Driver cities and story can take a few minutes…</string>
+    <string name="disc_done">Driver 2 · Disc %1$d installed.</string>
+    <string name="driver_done">Driver installed.</string>
+    <string name="failed">Could not import %1$s. %2$s</string>
+</resources>

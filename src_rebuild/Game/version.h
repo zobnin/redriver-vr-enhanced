@@ -1,0 +1,14 @@
+#ifndef GAME_VERSION_N
+#define GAME_VERSION_N		"8.0"
+#endif
+
+#ifndef GAME_VERSION_RES
+#define GAME_VERSION_RES	8,0
+#endif
+
+#ifdef REDRIVER2_ENHANCED
+#define GAME_TITLE			"REDRIVER: VR ENHANCED"
+#else
+#define GAME_TITLE			"REDRIVER2"
+#endif
+#define GAME_VERSION		GAME_TITLE " " GAME_VERSION_N
