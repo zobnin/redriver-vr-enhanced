@@ -46,7 +46,7 @@ cd quest
 ./gradlew :app:assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The preparation script verifies the source archives and OpenXR loader, then patches a build-local copy of the project's pinned PsyCross revision. It needs curl, sha256sum, tar, unzip, patch, xz, GNU make and flock.
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The preparation script verifies the source archives and OpenXR loader. It needs curl, sha256sum, tar, unzip, xz, GNU make and flock.
 
 ## Install the game data and start the drive
 

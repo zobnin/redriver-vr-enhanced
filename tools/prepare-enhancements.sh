@@ -25,9 +25,6 @@ fetch() {
 }
 
 fetch reactphysics3d https://codeload.github.com/DanielChappuis/reactphysics3d/tar.gz/refs/tags/v0.10.2 95b4f3ed87cbb6515d751b4df90b5860cf62b7e03306f05340639f81e60bfb32
-fetch PsyCross https://codeload.github.com/OpenDriver2/PsyCross/tar.gz/e56e4cde1c2b8a15e0d4e38b26cdd9202e0d17e6 8e88759f848b32dc29ef345150ca5dbe9f4c56de3eef8cff29b3b58d68ff6dd1
-patch --batch --fuzz=0 -p1 -d .deps/PsyCross < cmake/psycross.patch
-
 fetch replay_core https://codeload.github.com/libretro/pcsx_rearmed/tar.gz/739260736b4d6ab22921ffd2391762476199c434 6eaf45f227d4f43a93992e557682042ff1292ac2ca888297a55dfa5ca0c18875
 
 if [[ ${1:-} != --quest ]]; then exit 0; fi
@@ -40,7 +37,7 @@ mkdir -p .deps/notices
 cp .deps/ffmpeg/COPYING.LGPLv2.1 .deps/notices/FFmpeg.txt
 cp .deps/replay_core/COPYING .deps/notices/PCSX-ReARMed.txt
 cp LICENSE .deps/notices/REDRIVER2.txt
-cp .deps/PsyCross/LICENSE .deps/notices/PsyCross.txt
+cp src_rebuild/PsyCross/LICENSE .deps/notices/PsyCross.txt
 cp .deps/SDL/LICENSE.txt .deps/notices/SDL.txt
 cp .deps/openal/COPYING .deps/notices/OpenAL-Soft.txt
 cp .deps/jpeg/README .deps/notices/IJG.txt

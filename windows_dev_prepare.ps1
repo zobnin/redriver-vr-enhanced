@@ -9,9 +9,6 @@ $windows_sdl2_url = 'https://github.com/libsdl-org/SDL/releases/download/release
 $project_folder = '.\\src_rebuild'
 $dependency_folder = $project_folder + '\\dependencies'
 
-git submodule update --init -- src_rebuild/PsyCross
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
 # Download required dependencies
 echo $windows_premake_url
 echo $windows_sdl2_url
