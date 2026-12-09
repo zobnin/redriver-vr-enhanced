@@ -6,6 +6,8 @@ The Linux desktop build (SDL) and standalone Meta Quest 3 build (OpenXR) share t
 
 Both **Undercover** campaigns are playable from start to finish, with separate saves. Each game retains its original vehicle physics, mission objectives, time limits and damage rules. **Take a Ride** and **Driving Games** are available for both games.
 
+[![REDRIVER: VR ENHANCED video](https://img.youtube.com/vi/FafBt4-Owts/maxresdefault.jpg)](https://www.youtube.com/watch?v=FafBt4-Owts)
+
 ## Enhancements
 
 - **Frame timing.** The renderer interpolates vehicle and camera poses between simulation ticks. Recorded controls are processed at 30 Hz, so display refresh rate does not change replay timing. A 30-second test in Chicago measured approximately 72 FPS at 1680 × 1760 per eye on Quest 3. Short drives in imported Driver cities measured 71–72 FPS at the same resolution. [Quest measurements and benchmark procedure](quest/README.md#first-headset-check) · [Driver city tests](docs/driver1-formats.md)
