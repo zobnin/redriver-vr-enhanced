@@ -20,8 +20,11 @@ public final class DriveActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         // The engine keeps its state in native globals that SDL_main does not reset, so a
-        // second run in the same process starts from stale state. The game runs in its own
-        // process (see AndroidManifest.xml); end that process once the activity is gone.
+        // second run in the same process starts from stale state. The disc library runs in
+        // its own :library process (see AndroidManifest.xml), so the app's main process holds
+        // only the game; end it once the activity is gone. The game stays in the main
+        // process because Horizon OS identifies the immersive app by a process named like
+        // the package.
         final boolean closing = isFinishing();
         if (closing) {
             Thread watchdog = new Thread(() -> {
