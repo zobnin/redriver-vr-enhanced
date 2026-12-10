@@ -67,7 +67,8 @@ enum FEButtonAction
 	BTN_DISABLED = 3,
 	BTN_PREVIOUS_SCREEN = 4,
 	BTN_HIDDEN = 5,
-	BTN_TOGGLE_ENHANCEMENT
+	BTN_TOGGLE_ENHANCEMENT,
+	BTN_QUIT_GAME
 };
 
 #define FE_MAKEVAR(code, value)		((code & 0xffff) << 8 | (value & 0xff))
@@ -79,7 +80,7 @@ enum {
 	timeScreen = 41, singleCourse, twoCourses, dirtTracks, phoneScreen,
 	storySelectScreen, driver1StoryScreen, rideSelectScreen, driver1RideScreen,
 	gamesSelectScreen, driver1GamesScreen, optionsScreen, replaceDriver1Screen, replaceDriver2Screen,
-	driver1MissionCities, driver1MissionMiami, driver1MissionFrisco, driver1MissionLA, driver1MissionNewYork, frontendScreenCount
+	driver1MissionCities, driver1MissionMiami, driver1MissionFrisco, driver1MissionLA, driver1MissionNewYork, quitScreen, frontendScreenCount
 };
 PSXSCREEN PsxScreens[frontendScreenCount];
 #endif
@@ -1247,6 +1248,10 @@ void LoadFrontendScreens(int full)
 				add(prompt, prototype, "Replace saved game", -1, FE_MAKEVAR(BTN_START_GAME, 1));
 				LayoutMenuRows(prompt);
 			}
+			auto& quit = PsxScreens[quitScreen];
+			add(quit, prototype, "Keep playing", -1, FE_MAKEVAR(BTN_PREVIOUS_SCREEN, 0));
+			add(quit, prototype, "Quit game", -1, FE_MAKEVAR(BTN_QUIT_GAME, 0));
+			LayoutMenuRows(quit);
 			auto& root = PsxScreens[0];
 			root.buttons[4].action = FE_MAKEVAR(BTN_NEXT_SCREEN, optionsScreen);
 			selectGame(root.buttons[0], storySelectScreen, driver1StoryScreen);
@@ -1256,6 +1261,16 @@ void LoadFrontendScreens(int full)
 		auto& mainMenu = PsxScreens[0];
 		if (mainMenu.numButtons > 3 && mainMenu.buttons[3].var == FE_MAKEVAR(3, 1))
 			RemoveMenuRow(mainMenu, 3);
+
+		if (PsxScreens[quitScreen].numButtons && mainMenu.numButtons < 6)
+		{
+			auto& quit = mainMenu.buttons[mainMenu.numButtons++];
+			quit = mainMenu.buttons[0];
+			quit.var = -1;
+			quit.action = FE_MAKEVAR(BTN_NEXT_SCREEN, quitScreen);
+			snprintf(quit.Name, sizeof(quit.Name), "%s", "Quit");
+			LayoutMenuRows(mainMenu, mainMenu.buttons[0].y);
+		}
 
 		// The disc also has player-count selectors for scores and bonus tracks.
 		for (int page : {25, 33})
@@ -1532,6 +1547,9 @@ int HandleKeyPress(void)
 					bRedrawFrontend = 1;
 					break;
 				}
+				case BTN_QUIT_GAME:
+					SetState(STATE_NONE);
+					break;
 #endif
 				case BTN_NEXT_SCREEN:
 					pScreenStack[ScreenDepth] = pCurrScreen;
