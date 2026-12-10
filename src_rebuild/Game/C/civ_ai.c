@@ -9,6 +9,7 @@
 #include "driver1/runtime/chase_replay.h"
 #include "driver1/runtime/roadblock.h"
 #include "driver1/runtime/traffic_dividers.h"
+#include "settings.h"
 #endif
 
 #include "system.h"
@@ -58,6 +59,106 @@ char modelRandomList[16] = { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 0, 1, 0, 4 };
 u_char reservedSlots[MAX_CARS] = { 0 };
 
 int distFurthestCivCarSq = 0;
+
+#ifdef REDRIVER2_ENHANCED
+// Smart traffic (Options > Smart traffic), adapted from E75's Redriver ReExtended: per-driver speed, faster multi-lane fast roads,
+// bend braking, a time gap to the car ahead, overtaking and keeping right, junction exits weighted by road size, and stuck cars
+// that go round a standing car or back away from what they ran into. Cars of missions, police, street events and the recorded
+// Driver 1 chases keep the original driving. gSmartTraffic is latched when a game starts and stored in its replay.
+int gSmartTraffic = 0;
+
+extern int brakeLength[MAX_CARS];
+static int brakeLeadSpeed[MAX_CARS];		// speed of the car that sets brakeLength, along the own heading (0 when it crosses or comes on)
+static int brakeLeadCar[MAX_CARS];			// index + 1 of that car, 0 = none or Tanner
+
+static int civStuckSteps[MAX_CARS];		// steps the car stood still for no good reason (CivJamBreaker)
+static int civBargeLeft[MAX_CARS];			// steps it may still ignore the cars in front
+static int civReverseLeft[MAX_CARS];		// steps it still backs up
+static int civSwerveLeft[MAX_CARS];		// steps it still drives round a standing car (CivTrySwerve); negative = once it has backed up
+static int civSwerveStart[MAX_CARS];		// civStuckSteps when going round started
+static int civSwerveX[MAX_CARS];			// world offset of its aim point while it goes round
+static int civSwerveZ[MAX_CARS];
+static int civSwerveCar[MAX_CARS];			// index of the car it goes round, -1 = an object
+static u_char civDriverFactor[MAX_CARS];	// percent of the road speed and acceleration this driver uses
+static u_char civHasty[MAX_CARS];			// a hasty driver keeps a shorter gap
+static short civTripHeading[MAX_CARS];		// rough heading the driver keeps for a few junctions (4096 = full turn)
+static signed char civYieldCar[MAX_CARS];	// a yielding car waits for: 1 = only standing cars, -1 = moving traffic, 0 = nothing (CivAccelTrafficRules)
+#define CIV_SWERVE_FADE			30			// last steps of going round: the aim point slides back to the lane
+#define CIV_SWERVE_MARGIN		60			// room left between the cars when going round
+#define CIV_OBJECT_HALF			120			// assumed half size of an object the car ran into
+
+static int SmartCar(CAR_DATA* cp)
+{
+	return gSmartTraffic && cp->controlType == CONTROL_TYPE_CIV_AI && cp->inform == NULL && !reservedSlots[cp->id] &&
+		!(cp->controlFlags & (CONTROL_FLAG_COP | CONTROL_FLAG_COP_SLEEPING)) &&
+		!QuestStreetEventCar(cp) && !(IsDriver1City(GameLevel) && Driver1::recordedTrafficCar(cp->id));
+}
+
+static void ClearSmartManoeuvres(int id)
+{
+	civStuckSteps[id] = 0;
+	civBargeLeft[id] = 0;
+	civReverseLeft[id] = 0;
+	civSwerveLeft[id] = 0;
+	civSwerveStart[id] = 0;
+}
+
+// 3 % hasty drivers (115-125 %), the rest 85-115 % of the road speed; Random2 is one value per frame, so its bits are split per car
+static void InitSmartCar(int id)
+{
+	int r = (Random2(0) + id * 40503) & 65535;
+
+	ClearSmartManoeuvres(id);
+	civYieldCar[id] = 0;
+	civHasty[id] = (r & 127) < 4;
+	civDriverFactor[id] = civHasty[id] ? 115 + (r >> 7) % 11 : 85 + (r >> 7) % 31;
+	civTripHeading[id] = (r * 2654435761u >> 20) & 4095;
+}
+
+void SwapSmartTraffic(int a, int b)
+{
+#define SWAP_CIV(arr) { auto t = arr[a]; arr[a] = arr[b]; arr[b] = t; }
+	SWAP_CIV(civStuckSteps) SWAP_CIV(civBargeLeft) SWAP_CIV(civReverseLeft) SWAP_CIV(civSwerveLeft) SWAP_CIV(civSwerveStart)
+	SWAP_CIV(civSwerveX) SWAP_CIV(civSwerveZ) SWAP_CIV(civSwerveCar) SWAP_CIV(civDriverFactor) SWAP_CIV(civHasty) SWAP_CIV(civTripHeading)
+#undef SWAP_CIV
+}
+
+static int CivLanesSameWay(DRIVER2_ROAD_INFO* rd, int lane)
+{
+	int i, sameWay = 0;
+
+	for (i = 0; i < (int)ROAD_WIDTH_IN_LANES(rd); i++)
+	{
+		if (ROAD_IS_AI_LANE(rd, i) && ROAD_LANE_DIR(rd, i) == ROAD_LANE_DIR(rd, lane))
+			sameWay++;
+	}
+
+	return sameWay;
+}
+
+// main roads draw more traffic and a car keeps a rough heading for a while, so traffic flows instead of zig-zagging;
+// mild bias (main road about 2x, trip heading 2x): a strong pull piled cars into queues on the main roads
+static int CivExitWeight(CAR_DATA* cp, DRIVER2_ROAD_INFO* rd, int lane, int heading)
+{
+	int roadClass = ROAD_SPEED_LIMIT(rd) + CivLanesSameWay(rd, lane) + 2;
+
+	return roadClass * (12288 + RCOS(DIFF_ANGLES(civTripHeading[cp->id], heading & 4095))) / 1024 + 1;
+}
+
+// a quarter faster on a fast road with two or more lanes the car's way; drivers differ in speed
+static int CivRoadSpeed(CAR_DATA* cp, DRIVER2_ROAD_INFO* rd, int lane)
+{
+	int speed = speedLimits[ROAD_SPEED_LIMIT(rd)];
+
+	if (!SmartCar(cp))
+		return speed;
+
+	if (ROAD_SPEED_LIMIT(rd) >= 2 && CivLanesSameWay(rd, lane) >= 2)
+		speed += speed / 4;
+
+	return speed * civDriverFactor[cp->id] / 100;
+}
+#endif
 char furthestCivID = 0;
 char makeLimoPullOver = 0;
 int frameStart = 0;
@@ -108,6 +209,9 @@ int InitCar(CAR_DATA* cp, int direction, LONGVECTOR4* startPos, unsigned char co
 	cp->wasOnGround = 1;
 
 	cp->id = CAR_INDEX(cp);
+#ifdef REDRIVER2_ENHANCED
+	InitSmartCar(cp->id);
+#endif
 
 	if (startPos == NULL)
 		return 0;
@@ -295,6 +399,9 @@ int GetNextRoadInfo(CAR_DATA* cp, int randomExit, int* turnAngle, int* startDist
 
 	int oppDir, oldOppDir;
 	int turnDir, currentLaneDir;
+#ifdef REDRIVER2_ENHANCED
+	int exitWeight[3];
+#endif
 
 	currentRoadId = cp->ai.c.currentRoad;
 
@@ -454,6 +561,9 @@ int GetNextRoadInfo(CAR_DATA* cp, int randomExit, int* turnAngle, int* startDist
 			{
 				validExitIdx[exitCnt] = exitIdx;
 				numExits++;
+#ifdef REDRIVER2_ENHANCED
+				exitWeight[exitCnt] = CivExitWeight(cp, &roadInfo, newLane, turnDir);
+#endif
 			}
 			else
 			{
@@ -496,14 +606,45 @@ int GetNextRoadInfo(CAR_DATA* cp, int randomExit, int* turnAngle, int* startDist
 			return 0;
 		}
 		
-		// randomize exit selection
-		rnd = Random2(0) % 3;
-
-		do
+#ifdef REDRIVER2_ENHANCED
+		if (SmartCar(cp))
 		{
-			bestExit = validExitIdx[rnd % 3];
-			rnd++;
-		} while (bestExit == 42);
+			int r = (Random2(0) + cp->id * 40503) & 65535;
+			int total = 0, pick;
+
+			for (exitCnt = 0; exitCnt < 3; exitCnt++)
+				total += validExitIdx[exitCnt] != 42 ? exitWeight[exitCnt] : 0;
+
+			pick = (r & 8191) % MAX(total, 1);
+
+			// a new trip heading every few junctions, used from the next one on
+			if ((r >> 13) == 0)
+				civTripHeading[cp->id] = (r * 2654435761u >> 20) & 4095;
+
+			for (exitCnt = 0; exitCnt < 3; exitCnt++)
+			{
+				if (validExitIdx[exitCnt] == 42)
+					continue;
+
+				bestExit = validExitIdx[exitCnt];
+				pick -= exitWeight[exitCnt];
+
+				if (pick < 0)
+					break;
+			}
+		}
+		else
+#endif
+		{
+			// randomize exit selection
+			rnd = Random2(0) % 3;
+
+			do
+			{
+				bestExit = validExitIdx[rnd % 3];
+				rnd++;
+			} while (bestExit == 42);
+		}
 		
 		newRoad = jn->ExitIdx[bestExit];
 
@@ -804,7 +945,11 @@ int GetNextRoadInfo(CAR_DATA* cp, int randomExit, int* turnAngle, int* startDist
 					*startDist = 0;
 			}
 
+#ifdef REDRIVER2_ENHANCED
+			cp->ai.c.maxSpeed = CivRoadSpeed(cp, &roadInfo, newLane);
+#else
 			cp->ai.c.maxSpeed = speedLimits[ROAD_SPEED_LIMIT(&roadInfo)];
+#endif
 		}
 	}
 
@@ -1139,6 +1284,127 @@ int CheckChangeLanes(DRIVER2_STRAIGHT* straight, DRIVER2_CURVE* curve, int distA
 	return currentLane;
 }
 
+#ifdef REDRIVER2_ENHANCED
+#define OVERTAKE_SLOWER_PCT		85		// a car ahead slower than this share of the own wanted speed is overtaken
+#define LANE_GAP_AHEAD_STEPS	20		// free room ahead in the new lane: own travel in this many steps
+#define LANE_GAP_BEHIND_STEPS	30		// free room behind: what a faster car there closes in this many steps
+#define LANE_WIDTH				512
+
+// start the lane change the way CheckChangeLanes does (indicator, gradual slide over the next nodes)
+static void CivChangeLaneTo(CAR_DATA* cp, int newLane, int right)
+{
+	cp->ai.c.changeLaneIndicateCount = 161;
+	cp->ai.c.oldLane = cp->ai.c.currentLane;
+	cp->ai.c.changeLaneCount = 4;
+	cp->ai.c.changeLane = right;
+	cp->ai.c.currentLane = newLane;
+}
+
+// the neighbouring lane the same way on the given side, -1 if there is none the AI may drive in
+static int CivSideLane(DRIVER2_ROAD_INFO* rd, int lane, int right)
+{
+	int dir = ROAD_LANE_DIR(rd, lane);
+	int side = (dir == 0) == (right != 0) ? lane - 1 : lane + 1;
+
+	if (side < 0 || side >= (int)ROAD_WIDTH_IN_LANES(rd) || !ROAD_IS_AI_LANE(rd, side) || ROAD_LANE_DIR(rd, side) != dir ||
+		ROAD_IS_PARKING_ALLOWED_AT(rd, side) || (rd->straight && (rd->straight->blockedLanes >> side & 1)))
+		return -1;
+
+	return side;
+}
+
+// free room in the side lane ahead and behind; *aheadSpeed = speed of the nearest car ahead there (1000 when empty)
+static int CivLaneGapFree(CAR_DATA* cp, int right, int* aheadSpeed)
+{
+	int fx = cp->hd.where.m[0][2], fz = cp->hd.where.m[2][2];
+	int rx = cp->hd.where.m[0][0], rz = cp->hd.where.m[2][0];
+	int v = FIXEDH(cp->hd.wheel_speed);
+	int lbody = cp->ap.carCos->colBox.vz;
+	int target = right ? LANE_WIDTH : -LANE_WIDTH;
+	int range = CityLength(GameLevel, 8000);
+	int nearest = INT_MAX;
+
+	*aheadSpeed = 1000;
+
+	for (CAR_DATA* other = car_data; other < &car_data[MAX_CARS]; other++)
+	{
+		int dx, dz, along, side, ov;
+
+		if (other == cp || other->controlType == CONTROL_TYPE_NONE)
+			continue;
+
+		dx = other->hd.where.t[0] - cp->hd.where.t[0];
+		dz = other->hd.where.t[2] - cp->hd.where.t[2];
+
+		if (ABS(dx) > range || ABS(dz) > range)
+			continue;
+
+		along = FIXEDH(dx * fx + dz * fz);
+		side = FIXEDH(dx * rx + dz * rz);
+
+		if (ABS(side - target) > LANE_WIDTH * 3 / 4)
+			continue;
+
+		ov = FIXEDH(other->hd.wheel_speed);
+
+		if (along >= 0)
+		{
+			if (along < lbody * 2 + v * LANE_GAP_AHEAD_STEPS)
+				return 0;
+
+			if (along < nearest)
+			{
+				nearest = along;
+				*aheadSpeed = ov;
+			}
+		}
+		else if (-along < lbody * 2 + MAX(0, ov - v) * LANE_GAP_BEHIND_STEPS + ov * 10)
+			return 0;
+	}
+
+	return 1;
+}
+
+// two or more lanes the car's way: pass a slow car ahead, else move back right when that lane is free
+static void CivSmartLaneChange(CAR_DATA* cp, DRIVER2_ROAD_INFO* rd)
+{
+	int lane = cp->ai.c.currentLane;
+	int v = FIXEDH(cp->hd.wheel_speed);
+	int right, aheadSpeed;
+
+	if (cp->ai.c.ctrlState != CIV_AI_CTRL_DRIVE || cp->ai.c.changeLaneIndicateCount != 0 || cp->ai.c.ctrlNode != NULL ||
+		cp->ai.c.turnNode != -1 || civSwerveLeft[cp->id] != 0 || v < 10)
+		return;
+
+	if (brakeLength[cp->id] != 0 && brakeLeadCar[cp->id] != 0 &&
+		brakeLeadSpeed[cp->id] < cp->ai.c.maxSpeed * OVERTAKE_SLOWER_PCT / 100)
+	{
+		// overtake on the left, else on the right
+		for (right = 0; right < 2; right++)
+		{
+			int side = CivSideLane(rd, lane, right);
+
+			if (side >= 0 && CivLaneGapFree(cp, right, &aheadSpeed) && aheadSpeed > brakeLeadSpeed[cp->id] + 3)
+			{
+				CivChangeLaneTo(cp, side, right);
+				return;
+			}
+		}
+
+		return;
+	}
+
+	// keep right: nothing slow ahead, the right lane is free and nobody slow in it
+	if (brakeLength[cp->id] == 0)
+	{
+		int side = CivSideLane(rd, lane, 1);
+
+		if (side >= 0 && CivLaneGapFree(cp, 1, &aheadSpeed) && aheadSpeed >= cp->ai.c.maxSpeed * OVERTAKE_SLOWER_PCT / 100)
+			CivChangeLaneTo(cp, side, 1);
+	}
+}
+#endif
+
 int makeNextNodeCtrlNode = -1;
 
 // [D] [T]
@@ -1288,6 +1554,11 @@ int CreateNewNode(CAR_DATA * cp)
 							makeLimoPullOver = 1;
 						}
 					}
+
+#ifdef REDRIVER2_ENHANCED
+					if (SmartCar(cp) && !makeLimoPullOver)
+						CivSmartLaneChange(cp, &roadInfo);
+#endif
 
 					// try parking it
 					if ((Random2(0) + cp->id * 32 & 0xf1) == 0xf1 || makeLimoPullOver)
@@ -1460,7 +1731,11 @@ int InitCivState(CAR_DATA * cp, EXTRA_CIV_DATA * extraData)
 
 		if(GetSurfaceRoadInfo(&roadInfo, cs->currentRoad))
 		{
+#ifdef REDRIVER2_ENHANCED
+			cp->ai.c.maxSpeed = CivRoadSpeed(cp, &roadInfo, cp->ai.c.currentLane);
+#else
 			cp->ai.c.maxSpeed = speedLimits[ROAD_SPEED_LIMIT(&roadInfo)];
+#endif
 			
 			InitNodeList(cp, extraData);
 
@@ -2427,6 +2702,54 @@ int collDat = 0;
 int carnum = 0;
 const int newAccel = 2000;
 
+#ifdef REDRIVER2_ENHANCED
+#define CORNER_LOOKAHEAD	9		// route nodes looked at
+#define CORNER_SEGMENTS		3		// segments the heading change of a bend is measured over
+#define CORNER_FULL_TURN	1024	// heading change (4096 = full turn) that needs the lowest speed
+#define CORNER_SLOPE		30		// speed gained per 1000 units of distance before the bend: how late the car may brake
+
+// the speed the car may carry now, so it can still take the sharpest bend of its route ahead: top on a straight,
+// falling to the slowest road limit for a quarter turn; the allowed speed grows with the distance to the bend
+static int CivCornerSpeed(CAR_DATA* cp, int top)
+{
+	CIV_ROUTE_ENTRY* n = cp->ai.c.pnode;
+	int low = speedLimits[0], cap = top;
+	int heading[CORNER_LOOKAHEAD + 1], dist = 0, i;
+
+	if (n == NULL || !IS_NODE_VALID(cp, n))
+		return top;
+
+	heading[0] = cp->hd.direction;
+
+	for (i = 1; i <= CORNER_LOOKAHEAD; i++)
+	{
+		CIV_ROUTE_ENTRY* next = GET_NEXT_NODE(cp, n);
+		int dx = next->x - n->x, dz = next->z - n->z;
+		int turn, speed, from = i > CORNER_SEGMENTS ? i - CORNER_SEGMENTS : 0;
+
+		if (n->pathType == 127 || next->pathType == 127 || (dx == 0 && dz == 0))
+			break;
+
+		if (i == 1)
+		{
+			int cx = next->x - cp->hd.where.t[0], cz = next->z - cp->hd.where.t[2];
+			dist = SquareRoot0(cx * cx + cz * cz);
+		}
+		else
+			dist += SquareRoot0(dx * dx + dz * dz);
+
+		heading[i] = ratan2(dx, dz);
+		turn = ABS(((heading[i] - heading[from] + 2048) & 4095) - 2048);
+		turn = MIN(turn, CORNER_FULL_TURN);
+		speed = top - (top - low) * turn / CORNER_FULL_TURN + dist * CORNER_SLOPE / 1000;
+		cap = MIN(cap, speed);
+		n = next;
+	}
+
+	return MAX(cap, low);
+}
+#endif
+
 // [D] [T]
 int CivAccelTrafficRules(CAR_DATA * cp, int* distToNode)
 {
@@ -2492,6 +2815,23 @@ int CivAccelTrafficRules(CAR_DATA * cp, int* distToNode)
 				}
 			}
 
+
+#ifdef REDRIVER2_ENHANCED
+			// brake before bends, full push up to the driver's own speed
+			if (SmartCar(cp))
+			{
+				int limit = MIN(cp->ai.c.maxSpeed, CivCornerSpeed(cp, cp->ai.c.maxSpeed));
+				int v = FIXEDH(cp->hd.wheel_speed);
+
+				if (v > limit + limit / 10)
+					return -newAccel;
+
+				if (v >= limit || limit <= 0)
+					return newAccel >> 2;
+
+				return newAccel * civDriverFactor[cp->id] / 100;
+			}
+#endif
 
 			if (FIXEDH(cp->hd.wheel_speed) > cp->ai.c.maxSpeed)
 				return newAccel >> 2;
@@ -2591,6 +2931,9 @@ int CivAccelTrafficRules(CAR_DATA * cp, int* distToNode)
 
 			carDir = cp->hd.direction;
 			distToObstacle = 0x7fffff;
+#ifdef REDRIVER2_ENHANCED
+			civYieldCar[cp->id] = 0;
+#endif
 
 			lcp = &car_data[MAX_CARS-1];
 			while (lcp >= car_data)
@@ -2613,6 +2956,11 @@ int CivAccelTrafficRules(CAR_DATA * cp, int* distToNode)
 						{
 							distToObstacle = tangent;
 						}
+#ifdef REDRIVER2_ENHANCED
+						// is everything it gives way to standing still? -1 once a moving car is in the way
+						if (ABS(normal) < wbody * sideMul * 6 && tangent <= checkObstDist && civYieldCar[cp->id] >= 0)
+							civYieldCar[cp->id] = ABS(FIXEDH(lcp->hd.wheel_speed)) < 3 ? 1 : -1;
+#endif
 					}
 				}
 				lcp--;
@@ -2693,6 +3041,10 @@ void SetUpCivCollFlags(void)
 	CDATA2D cd[2];
 
 	ClearMem((char*)brakeLength, sizeof(brakeLength));
+#ifdef REDRIVER2_ENHANCED
+	ClearMem((char*)brakeLeadSpeed, sizeof(brakeLeadSpeed));
+	ClearMem((char*)brakeLeadCar, sizeof(brakeLeadCar));
+#endif
 
 	for (cp0 = &car_data[MAX_CARS - 1]; cp0 >= car_data; cp0--)
 	{
@@ -2707,7 +3059,14 @@ void SetUpCivCollFlags(void)
 		extraLength = FIXEDH(cp0->hd.wheel_speed);
 
 		if (cp0->wheel_angle < 61)
+		{
+#ifdef REDRIVER2_ENHANCED
+			// a smart car looks farther ahead (20 steps of travel) so it can keep its time gap
+			extraLength *= SmartCar(cp0) ? 20 : 13;
+#else
 			extraLength *= 13;
+#endif
+		}
 		else
 			extraLength *= 4;
 
@@ -2802,6 +3161,11 @@ void SetUpCivCollFlags(void)
 			{
 				cp0BrakeLength = brake;
 				brakeLength[cp0->id] = cp0BrakeLength;
+#ifdef REDRIVER2_ENHANCED
+				// the car ahead only counts as moving when it drives the same way (crossing or oncoming cars are obstacles)
+				brakeLeadSpeed[cp0->id] = (!isTanner && ABS(DIFF_ANGLES(cp0->hd.direction, cp1->hd.direction)) < 512) ? FIXEDH(cp1->hd.wheel_speed) : 0;
+				brakeLeadCar[cp0->id] = isTanner ? 0 : CAR_INDEX(cp1) + 1;
+#endif
 			}
 
 			// don't do anything further when it tries to park
@@ -2921,6 +3285,12 @@ int CivAccel(CAR_DATA * cp)
 
 		collDat = brakeLength[cp->id];
 
+#ifdef REDRIVER2_ENHANCED
+		// a jammed car barging through, or one going round a standing car: that car does not stop it, other cars still do
+		if (civBargeLeft[cp->id] > 0 || (civSwerveLeft[cp->id] > 0 && brakeLeadCar[cp->id] == civSwerveCar[cp->id] + 1))
+			collDat = 0;
+#endif
+
 		lbody = cp->ap.carCos->colBox.vz;
 
 		// brake in front of obstacles
@@ -2964,6 +3334,31 @@ int CivAccel(CAR_DATA * cp)
 
 			if (ret > tmpret)
 				ret = tmpret;
+
+#ifdef REDRIVER2_ENHANCED
+			// car following (Intelligent Driver Model): the wanted gap grows with the own speed and with the speed difference
+			// to the car ahead, brake from the ratio of wanted to real gap (1.8 = 2 * sqrt(a * b) in units per step^2)
+			if (SmartCar(cp))
+			{
+				int v = FIXEDH(cp->hd.wheel_speed);
+				int closing = v - brakeLeadSpeed[cp->id];
+
+				if (v > 0 && closing > 0)
+				{
+					int headway = civHasty[cp->id] ? 18 * 7 / 10 : 18;		// wanted time gap: 0.6 s, a hasty driver 0.4 s
+					long long wanted = lbody / 4 + (long long)v * headway + (long long)v * closing * 10 / 18;
+					float ratio = (float)wanted / MAX(collDat, 1);
+
+					if (ratio > 1.0f)
+						tmpret = ratio * ratio >= 3.0f ? newAccel * -2 : (int)(newAccel * (1.0f - ratio * ratio));
+					else
+						tmpret = newAccel;
+
+					if (ret > tmpret)
+						ret = tmpret;
+				}
+			}
+#endif
 		}
 
 		// stop car if interrupted by pedestrian Tanner
@@ -2978,6 +3373,12 @@ int CivAccel(CAR_DATA * cp)
 				cp->ai.c.carPauseCnt -= 1;
 			}
 		}
+
+#ifdef REDRIVER2_ENHANCED
+		// creep past the standing car
+		if (civSwerveLeft[cp->id] > 0 && FIXEDH(cp->hd.wheel_speed) > speedLimits[0] / 2 && ret > -cp->hd.wheel_speed / 8)
+			ret = -cp->hd.wheel_speed / 8;
+#endif
 	}
 
 	return ret;
@@ -3192,6 +3593,16 @@ int CivSteerAngle(CAR_DATA* cp)
 					int ret;
 					int dx, dz;
 					CivFindPointOnPath(cp, station + FIXEDH(cp->hd.wheel_speed) * checkFrames + lbody, &pathPoint);
+
+#ifdef REDRIVER2_ENHANCED
+					// going round a standing car: aim beside the lane, back to the lane over the last steps
+					if (civSwerveLeft[cp->id] > 0)
+					{
+						int fade = MIN(civSwerveLeft[cp->id], CIV_SWERVE_FADE);
+						pathPoint.vx += civSwerveX[cp->id] * fade / CIV_SWERVE_FADE;
+						pathPoint.vz += civSwerveZ[cp->id] * fade / CIV_SWERVE_FADE;
+					}
+#endif
 
 					dx = pathPoint.vx - cp->hd.where.t[0];
 					dz = pathPoint.vz - cp->hd.where.t[2];
@@ -3515,6 +3926,273 @@ void CreateRoadblock(void)
 }
 
 
+#ifdef REDRIVER2_ENHANCED
+#define CIV_REVERSE_STEPS		60		// 2 s standing still although the car wants to drive: go round or back up
+#define CIV_REVERSE_LENGTH		30		// steps a stuck car backs up
+#define CIV_SWERVE_STEPS		150		// 5 s at most to get past a standing car
+#define CIV_SWERVE_MAX_WIDTHS	6		// no detour wider than this many own half widths beside the lane
+#define CIV_SWERVE_PLAYER_WAIT	300		// a standing player car may wait at a light: 10 s before going round it
+#define CIV_SWERVE_RETRY		15		// steps between tries to find a way round
+#define CIV_SWERVE_GIVE_UP		45		// steps without moving while going round: give up, the next rung backs up
+#define CIV_SWERVE_OBJECT_STEPS	60		// going round a lamp post or a wall corner takes this long
+#define JAM_BARGE_STEPS			900		// 30 s: a car stuck in a gridlock yields no more and ignores the cars in front for a moment
+#define JAM_BARGE_LENGTH		90
+#define JAM_PLAYER_RANGE		2000	// no barging next to the player, it would ram the player car
+
+// nothing close behind the car, so it can back up
+static int CivClearBehind(CAR_DATA* cp)
+{
+	int sx = RSIN(cp->hd.direction), cx = RCOS(cp->hd.direction);
+	int reach = cp->ap.carCos->colBox.vz * 4;
+
+	for (CAR_DATA* other = car_data; other < &car_data[MAX_CARS]; other++)
+	{
+		int dx, dz, along, side;
+
+		if (other == cp || other->controlType == CONTROL_TYPE_NONE)
+			continue;
+
+		dx = other->hd.where.t[0] - cp->hd.where.t[0];
+		dz = other->hd.where.t[2] - cp->hd.where.t[2];
+		along = -FIXEDH(dx * sx + dz * cx);		// distance behind the car
+		side = FIXEDH(dx * cx - dz * sx);
+
+		if (along > 0 && along < reach && ABS(side) < cp->ap.carCos->colBox.vx * 2)
+			return 0;
+	}
+
+	return 1;
+}
+
+// nothing at (x, z) a car could hit: no building or object and no other car (except the one it goes round) close by
+static int CivSpotFree(CAR_DATA* cp, CAR_DATA* ignore, int x, int z, int radius)
+{
+	VECTOR pos;
+
+	pos.vx = x;
+	pos.vy = cp->hd.where.t[1];
+	pos.vz = z;
+
+	if (!CellAtPositionEmpty(&pos, radius))
+		return 0;
+
+	for (CAR_DATA* other = car_data; other < &car_data[MAX_CARS]; other++)
+	{
+		int dx, dz;
+
+		if (other == cp || other == ignore || other->controlType == CONTROL_TYPE_NONE)
+			continue;
+
+		dx = other->hd.where.t[0] - x;
+		dz = other->hd.where.t[2] - z;
+
+		if (ABS(dx) < radius * 3 && ABS(dz) < radius * 3 && dx * dx + dz * dz < radius * radius * 9)
+			return 0;
+	}
+
+	return 1;
+}
+
+// the wait state is set long before the stop line, as soon as the route reaches a junction with lights
+static int CivWaitsForLight(CAR_DATA* cp)
+{
+	return cp->ai.c.ctrlState == CIV_AI_CTRL_WAIT_TRAFFIC_LIGHT && cp->ai.c.ctrlNode != NULL && cp->ai.c.ctrlNode->pathType != 127 &&
+		junctionLightsPhase[cp->ai.c.trafficLightPhaseId] != 3;
+}
+
+// a standing car in front that is not queuing or waiting at a light; face to face only the lower index acts,
+// else both would swerve into each other
+static CAR_DATA* CivStandingBlocker(CAR_DATA* cp)
+{
+	CAR_DATA* lead;
+
+	if (brakeLeadCar[cp->id] == 0 || brakeLeadCar[cp->id] > MAX_CARS)
+		return NULL;
+
+	lead = &car_data[brakeLeadCar[cp->id] - 1];
+
+	if (ABS(FIXEDH(lead->hd.wheel_speed)) >= 3 || lead->controlType == CONTROL_TYPE_NONE)
+		return NULL;
+
+	if (lead->controlType != CONTROL_TYPE_CIV_AI)
+		return lead;
+
+	if (ABS(DIFF_ANGLES(cp->hd.direction, lead->hd.direction)) > 1536)
+		return lead->id > cp->id ? lead : NULL;
+
+	if (brakeLength[lead->id] != 0 || lead->ai.c.carPauseCnt > 0 ||
+		CivWaitsForLight(lead) || lead->ai.c.ctrlState == CIV_AI_CTRL_STOP_AT_NODE ||
+		lead->ai.c.ctrlState == CIV_AI_CTRL_YIELD_TURN || lead->ai.c.ctrlState == CIV_AI_CTRL_YIELD_STRAIGHT)
+		return NULL;
+
+	return lead;
+}
+
+// smaller detour side first; oncoming cars both keep right so they pass each other instead of meeting again
+static int CivTrySwerve(CAR_DATA* cp, CAR_DATA* obstacle, int ox, int oz, int halfAcross, int halfAlong, int oncoming, int steps)
+{
+	int id = cp->id;
+	int fx = cp->hd.where.m[0][2], fz = cp->hd.where.m[2][2];
+	int rx = cp->hd.where.m[0][0], rz = cp->hd.where.m[2][0];
+	int dx = ox - cp->hd.where.t[0], dz = oz - cp->hd.where.t[2];
+	int along = FIXEDH(dx * fx + dz * fz);
+	int side = FIXEDH(dx * rx + dz * rz);
+	int ow = cp->ap.carCos->colBox.vx;
+	int past = along + halfAlong + cp->ap.carCos->colBox.vz;
+	int rightFirst = oncoming || side < 0;
+	int i;
+
+	for (i = 0; i < 2; i++)
+	{
+		int dir = ((i == 0) == rightFirst) ? 1 : -1;
+		int ofs = side + dir * (halfAcross + ow + CityLength(GameLevel, CIV_SWERVE_MARGIN));
+		int bx = cp->hd.where.t[0] + FIXEDH(rx * ofs), bz = cp->hd.where.t[2] + FIXEDH(rz * ofs);
+
+		if (ABS(ofs) > ow * CIV_SWERVE_MAX_WIDTHS ||
+			!CivSpotFree(cp, obstacle, bx + FIXEDH(fx * along), bz + FIXEDH(fz * along), ow) ||
+			!CivSpotFree(cp, obstacle, bx + FIXEDH(fx * past), bz + FIXEDH(fz * past), ow))
+			continue;
+
+		civSwerveX[id] = FIXEDH(rx * ofs);
+		civSwerveZ[id] = FIXEDH(rz * ofs);
+		civSwerveCar[id] = obstacle ? CAR_INDEX(obstacle) : -1;
+		civSwerveLeft[id] = steps;
+		civSwerveStart[id] = civStuckSteps[id];
+		return 1;
+	}
+
+	return 0;
+}
+
+// while going round a car: once it is behind, the aim point slides back to the lane
+static void CivSwerveStep(CAR_DATA* cp)
+{
+	int id = cp->id;
+	CAR_DATA* ob;
+	int dx, dz;
+
+	if (civSwerveLeft[id] <= 0)
+		return;
+
+	civSwerveLeft[id]--;
+
+	if (civSwerveCar[id] < 0 || civSwerveLeft[id] <= CIV_SWERVE_FADE)
+		return;
+
+	ob = &car_data[civSwerveCar[id]];
+	dx = ob->hd.where.t[0] - cp->hd.where.t[0];
+	dz = ob->hd.where.t[2] - cp->hd.where.t[2];
+
+	if (ob->controlType == CONTROL_TYPE_NONE ||
+		FIXEDH(dx * cp->hd.where.m[0][2] + dz * cp->hd.where.m[2][2]) < -(ob->ap.carCos->colBox.vz + cp->ap.carCos->colBox.vz))
+		civSwerveLeft[id] = CIV_SWERVE_FADE;
+}
+
+// escalation for a stuck car: go round a standing car, else back off; the player's car gets 10 s since it may wait at a light
+static void CivJamLadder(CAR_DATA* cp)
+{
+	int id = cp->id;
+	int steps = civStuckSteps[id];
+	CAR_DATA* blocker = CivStandingBlocker(cp);
+
+	if (blocker)
+	{
+		CAR_COSMETICS* bc = blocker->ap.carCos;
+		int rel = DIFF_ANGLES(cp->hd.direction, blocker->hd.direction);
+		int oncoming = ABS(rel) > 1536;
+		int patience = blocker->controlType == CONTROL_TYPE_PLAYER ? CIV_SWERVE_PLAYER_WAIT : CIV_REVERSE_STEPS;
+		int across = FIXEDH(ABS(RCOS(rel)) * bc->colBox.vx + ABS(RSIN(rel)) * bc->colBox.vz);
+		int along = FIXEDH(ABS(RSIN(rel)) * bc->colBox.vx + ABS(RCOS(rel)) * bc->colBox.vz);
+
+		if (steps < patience || steps % CIV_SWERVE_RETRY != 0)
+			return;
+
+		if (CivTrySwerve(cp, blocker, blocker->hd.where.t[0], blocker->hd.where.t[2], across, along, oncoming, CIV_SWERVE_STEPS))
+			return;
+
+		if (oncoming && steps >= CIV_REVERSE_STEPS * 2 && CivClearBehind(cp))
+			civReverseLeft[id] = CIV_REVERSE_LENGTH;
+
+		return;
+	}
+
+	// no car in front: it ran into a wall or an object; back up with the wheel turned towards the lane, then go round it
+	if (brakeLength[id] != 0 || (steps != CIV_REVERSE_STEPS && steps != CIV_REVERSE_STEPS * 5 / 2 && steps != CIV_REVERSE_STEPS * 4) ||
+		!CivClearBehind(cp))
+		return;
+
+	{
+		int half = CityLength(GameLevel, CIV_OBJECT_HALF);
+		int reach = cp->ap.carCos->colBox.vz + CityLength(GameLevel, CIV_SWERVE_MARGIN);
+		int ox = cp->hd.where.t[0] + FIXEDH(cp->hd.where.m[0][2] * reach);
+		int oz = cp->hd.where.t[2] + FIXEDH(cp->hd.where.m[2][2] * reach);
+
+		// a negative count waits: going round starts when the car has backed off (CivControl)
+		if (CivTrySwerve(cp, NULL, ox, oz, half, half, 0, CIV_SWERVE_OBJECT_STEPS))
+			civSwerveLeft[id] = -civSwerveLeft[id];
+	}
+
+	civReverseLeft[id] = CIV_REVERSE_LENGTH;
+}
+
+// a car that stands still for no good reason (not a red light, not parked) climbs the jam ladder; after 30 s in a gridlock
+// away from the player it yields no more and ignores the cars in front for a moment. Decisions use positions only, never the
+// camera, so a replay plays back the same traffic.
+static void CivJamBreaker(CAR_DATA* cp)
+{
+	int id = cp->id;
+	int dx, dz;
+
+	if (cp->ai.c.ctrlState == CIV_AI_CTRL_PARKED || CivWaitsForLight(cp) ||
+		cp->ai.c.ctrlState == CIV_AI_CTRL_STOP_AT_NODE || cp->ai.c.ctrlState == CIV_AI_CTRL_DIED_WITH_MUSIC ||
+		cp->ai.c.thrustState == CIV_AI_THRUST_STOP || cp->ai.c.carPauseCnt > 0 || ABS(FIXEDH(cp->hd.wheel_speed)) >= 3)
+	{
+		civStuckSteps[id] = 0;
+		civSwerveStart[id] = 0;
+		return;
+	}
+
+	civStuckSteps[id]++;
+
+	if (civSwerveLeft[id] > 0 && civStuckSteps[id] - civSwerveStart[id] >= CIV_SWERVE_GIVE_UP)
+		civSwerveLeft[id] = 0;
+
+	if (cp->ai.c.thrustState == CIV_AI_THRUST_ACCELERATE && civSwerveLeft[id] == 0 && civReverseLeft[id] == 0)
+		CivJamLadder(cp);
+
+	// a car that yields at a junction for 2 s to a car standing still (the player, a car parking or queuing) waits no more:
+	// it drives on, and the gap rule and the jam ladder take care of the standing car. Moving traffic is still given way to.
+	if (cp->ai.c.thrustState == CIV_AI_THRUST_YIELD && civStuckSteps[id] >= CIV_REVERSE_STEPS && civYieldCar[id] > 0)
+	{
+		cp->ai.c.ctrlState = CIV_AI_CTRL_DRIVE;
+		cp->ai.c.thrustState = CIV_AI_THRUST_ACCELERATE;
+		cp->ai.c.ctrlNode = NULL;
+		civYieldCar[id] = 0;
+		civStuckSteps[id] = 0;
+		return;
+	}
+
+	if (civStuckSteps[id] < JAM_BARGE_STEPS)
+		return;
+
+	dx = MainPlayer.spoolXZ ? MainPlayer.spoolXZ->vx - cp->hd.where.t[0] : 0;
+	dz = MainPlayer.spoolXZ ? MainPlayer.spoolXZ->vz - cp->hd.where.t[2] : 0;
+
+	if (ABS(dx) < JAM_PLAYER_RANGE && ABS(dz) < JAM_PLAYER_RANGE)
+		return;
+
+	if (cp->ai.c.ctrlState == CIV_AI_CTRL_YIELD_TURN || cp->ai.c.ctrlState == CIV_AI_CTRL_YIELD_STRAIGHT)
+	{
+		cp->ai.c.ctrlState = CIV_AI_CTRL_DRIVE;
+		cp->ai.c.thrustState = CIV_AI_THRUST_ACCELERATE;
+		cp->ai.c.ctrlNode = NULL;
+	}
+
+	civBargeLeft[id] = JAM_BARGE_LENGTH;
+	civStuckSteps[id] = JAM_BARGE_STEPS - JAM_BARGE_LENGTH;	// not again at once: gives the car time to pull away
+}
+#endif
+
 // [D] [T]
 int CivControl(CAR_DATA* cp)
 {
@@ -3523,6 +4201,14 @@ int CivControl(CAR_DATA* cp)
 	CheckPingOut(cp);
 #ifdef REDRIVER2_ENHANCED
 	if (QuestDriveEventCar(cp)) return 1;
+
+	if (SmartCar(cp))
+	{
+		CivJamBreaker(cp);
+		CivSwerveStep(cp);
+	}
+	else
+		ClearSmartManoeuvres(cp->id);
 #endif
 
 	if (cp->controlType == CONTROL_TYPE_CIV_AI)
@@ -3550,6 +4236,20 @@ int CivControl(CAR_DATA* cp)
 			thrust = 0;
 
 #ifdef REDRIVER2_ENHANCED
+		if (civBargeLeft[cp->id] > 0)
+			civBargeLeft[cp->id]--;
+
+		// a stuck car backs up for a moment (CivJamLadder), the wheel against the wanted steer so the nose swings back to the lane
+		if (civReverseLeft[cp->id] > 0)
+		{
+			civReverseLeft[cp->id]--;
+			steer = -steer;
+			thrust = -1000;
+
+			if (civReverseLeft[cp->id] == 0 && civSwerveLeft[cp->id] < 0)
+				civSwerveLeft[cp->id] = -civSwerveLeft[cp->id];
+		}
+
 		QuestEventDriving(cp, steer, thrust, brakeLength[cp->id] != 0 || cp->ai.c.carPauseCnt > 0);
 #endif
 		cp->wheel_angle = steer;

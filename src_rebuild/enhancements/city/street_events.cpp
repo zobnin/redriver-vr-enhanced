@@ -685,6 +685,9 @@ void QuestSwapEventCars(int first, int second) {
 bool QuestIsStreetPatrol(const CAR_DATA* c) {
     return c == patrol && active == Event::chase && ambientCar(c);
 }
+bool QuestStreetEventCar(const CAR_DATA* c) {
+    return c && (c == driver || c == patrol || c == parked || incidentCar(c));
+}
 bool QuestStreetEventHazards(const CAR_DATA* c) {
     return incidentHazards(c) ||
            (c == parked && (active == Event::parking || active == Event::delivery) && ambientCar(c));

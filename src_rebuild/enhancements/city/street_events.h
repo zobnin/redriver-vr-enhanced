@@ -16,6 +16,7 @@ void QuestSwapEventCars(int first, int second);
 bool QuestDriveEventCar(_CAR_DATA* car);
 void QuestEventDriving(_CAR_DATA* car, int& steer, int& thrust, bool obstacleAhead);
 bool QuestIsStreetPatrol(const _CAR_DATA* car);
+bool QuestStreetEventCar(const _CAR_DATA* car); // any car a street event drives or keeps standing
 bool QuestStreetEventHazards(const _CAR_DATA* car);
 struct StreetPerformance;
 bool QuestIncidentReactionsEnabled();

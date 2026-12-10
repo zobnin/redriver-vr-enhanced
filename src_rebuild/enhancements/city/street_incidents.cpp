@@ -527,6 +527,12 @@ bool incidentHazards(const CAR_DATA* c) {
            (scene.kind == Event::breakdown || scene.kind == Event::roadworks ||
             ((scene.kind == Event::accident || scene.kind == Event::spill) && scene.stage >= Stage::leaveSeat));
 }
+bool incidentCar(const CAR_DATA* c) {
+    for (const auto& v : scene.vehicles)
+        if (c && v.car == c)
+            return true;
+    return false;
+}
 void forgetIncidentCar(CAR_DATA* c) {
     if (c >= car_data && c < car_data + MAX_CARS)
         taxiSigns[c - car_data] = disabledVehicles[c - car_data] = false;

@@ -11,7 +11,7 @@ int main() {
     LoadEnhancementSettings(nullptr, directory);
     const auto& settings = GetEnhancementSettings();
     if (settings.treeVariation != 100 || settings.eventFrequency != 100 || !EnhancementEnabled(Enhancement::haze) ||
-        !EnhancementEnabled(Enhancement::impactDents)) return 1;
+        !EnhancementEnabled(Enhancement::impactDents) || EnhancementEnabled(Enhancement::smartTraffic)) return 1;
     if (EnhancementEnabled(Enhancement::debugMenu) || EnhancementEnabled(Enhancement::fps) ||
         !SetEnhancementEnabled(Enhancement::debugMenu, true) ||
         !SetEnhancementEnabled(Enhancement::fps, true)) return 1;
@@ -33,7 +33,8 @@ int main() {
     unlink(filename);
     if (!ini || status) return 1;
     if (EnhancementEnabled(Enhancement::facades) || !SetEnhancementEnabled(Enhancement::haze, false) ||
-        !SetEnhancementEnabled(Enhancement::facades, true) || !SetEnhancementEnabled(Enhancement::impactDents, false)) return 1;
+        !SetEnhancementEnabled(Enhancement::facades, true) || !SetEnhancementEnabled(Enhancement::impactDents, false) ||
+        !SetEnhancementEnabled(Enhancement::smartTraffic, true)) return 1;
     LoadEnhancementSettings(ini, directory);
     std::filesystem::remove_all(directory);
     ini_free(ini);
@@ -41,6 +42,6 @@ int main() {
            settings.treeVariation != 0 || settings.streetDensity != 200 ||
            settings.eventFrequency != 100 || settings.ambienceVolume != 50 ||
            EnhancementEnabled(Enhancement::haze) || !EnhancementEnabled(Enhancement::facades) ||
-           EnhancementEnabled(Enhancement::impactDents) ||
+           EnhancementEnabled(Enhancement::impactDents) || !EnhancementEnabled(Enhancement::smartTraffic) ||
            !EnhancementEnabled(Enhancement::debugMenu) || !EnhancementEnabled(Enhancement::fps);
 }

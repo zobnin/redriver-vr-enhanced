@@ -1458,6 +1458,7 @@ int Swap2Cars(int curslot, int newslot)
 	memcpy((u_char*)&car_data[curslot], (u_char*)&cd, sizeof(CAR_DATA));
 #ifdef REDRIVER2_ENHANCED
 	SwapImpactDents(newslot, curslot);
+	SwapSmartTraffic(newslot, curslot);
 #endif
 
 	// [A] event - swap cars on boat

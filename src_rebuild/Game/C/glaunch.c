@@ -10,6 +10,8 @@
 #include "ride_menu.h"
 #include "disc_media.h"
 #include "spool.h"
+#include "settings.h"
+#include "civ_ai.h"
 #endif
 
 #include "system.h"
@@ -601,6 +603,12 @@ void State_LaunchGame(void* param)
 
 	if (gLoadedReplay == 0)
 		GetRandomChase();
+
+#ifdef REDRIVER2_ENHANCED
+	// a new game takes the Options setting; a replay keeps the one its header gave (LoadReplayFromBuffer)
+	if (gLoadedReplay == 0 && CurrentGameMode != GAMEMODE_REPLAY && CurrentGameMode != GAMEMODE_DIRECTOR && CurrentGameMode != GAMEMODE_DEMO)
+		gSmartTraffic = EnhancementEnabled(Enhancement::smartTraffic);
+#endif
 
 	if (CurrentGameMode == GAMEMODE_DIRECTOR)
 	{

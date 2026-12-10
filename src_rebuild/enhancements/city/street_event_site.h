@@ -53,4 +53,5 @@ void swapIncidentCars(int first, int second);
 void swapCarRef(CAR_DATA*& car, int first, int second);
 bool driveIncidentCar(CAR_DATA* car);
 bool incidentHazards(const CAR_DATA* car);
+bool incidentCar(const CAR_DATA* car);
 } // namespace street_events

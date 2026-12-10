@@ -16,7 +16,7 @@ constexpr Option options[] = {
     {"lights", "Local lighting"}, {"facades", "Facade details"}, {"trees", "Tree variation"},
     {"streetScenery", "Street scenery"}, {"events", "Street events"}, {"traffic", "Background traffic"},
     {"ambience", "Street ambience"}, {"water", "Water effects"}, {"reflections", "Paint reflections"},
-    {"impactDents", "Impact dents"},
+    {"impactDents", "Impact dents"}, {"smartTraffic", "Smart traffic"},
     {"debugMenu", "Debug menu"}, {"fps", "FPS counter"}
 };
 static_assert(std::size(options) == int(Enhancement::count));
@@ -49,7 +49,9 @@ void LoadEnhancementSettings(ini_t* config, const char* directory) {
     std::error_code error;
     const bool legacyFacades = std::filesystem::exists(dir / "quest-chicago-facade-details", error);
     for (size_t i = 0; i < switches.size(); ++i) {
-        const bool fallback = i == int(Enhancement::facades) ? legacyFacades : i < int(Enhancement::debugMenu);
+        // Smart traffic changes how civilian cars drive, so it starts off like the debug options.
+        const bool fallback = i == int(Enhancement::facades) ? legacyFacades
+                            : i < int(Enhancement::debugMenu) && i != int(Enhancement::smartTraffic);
         switches[i] = number(saved, "options", options[i].key, fallback, 1) != 0;
     }
     for (int foot = 0; foot < 2; ++foot) {
