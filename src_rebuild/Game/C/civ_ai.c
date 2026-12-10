@@ -67,6 +67,12 @@ int distFurthestCivCarSq = 0;
 // Driver 1 chases keep the original driving. gSmartTraffic is latched when a game starts and stored in its replay.
 int gSmartTraffic = 0;
 
+// Busy streets (Options > Busy streets): civilians enter on an 88 m ring instead of 64 m and leave at 102 m instead
+// of 94 m, still inside the streamed map, and up to 20 drive at once instead of 14 (mission.c). Pedestrians likewise
+// (pedest.c). Police, Caine's limo and recorded pings keep the original ring. Latched when a game starts and stored
+// in its replay; older replays keep the original.
+int gBusyStreets = 0;
+
 extern int brakeLength[MAX_CARS];
 static int brakeLeadSpeed[MAX_CARS];		// speed of the car that sets brakeLength, along the own heading (0 when it crosses or comes on)
 static int brakeLeadCar[MAX_CARS];			// index + 1 of that car, 0 = none or Tanner
@@ -1848,7 +1854,7 @@ int CheckPingOut(CAR_DATA * cp)
 	dist = dx * dx + dz * dz;
 
 #ifdef REDRIVER2_ENHANCED
-    const int limit = QuestAppearance::trafficRange;
+    const int limit = QuestAppearance::trafficRange(gBusyStreets);
 #else
     const int limit = 24000;
 #endif
@@ -2090,6 +2096,7 @@ int CreateStationaryCivCar(int direction, int orientX, int orientZ, LONGVECTOR4*
 
 #define PINGIN_DIST_WANTED_MULT			(10)
 #define PINGIN_DIST_MULT		(8)
+#define PINGIN_DIST_WIDE_MULT	(11)
 
 // [D] [T] [A] - some register is not properly decompiled
 int PingInCivCar(int minPingInDist)
@@ -2259,9 +2266,15 @@ int PingInCivCar(int minPingInDist)
 			}
 			else
 			{
+				int mult = PINGIN_DIST_MULT;
+#ifdef REDRIVER2_ENHANCED
+				// The limo keeps its own short ring. Cut recordings store cookies replayed on the original ring.
+				if (gBusyStreets && minPingInDist != 666 && !_CutRec_IsRecording())
+					mult = PINGIN_DIST_WIDE_MULT;
+#endif
 				angle = (cookieCount * ONE) / 44;
-				dx = RSIN(angle) * PINGIN_DIST_MULT;
-				dz = RCOS(angle) * PINGIN_DIST_MULT;
+				dx = RSIN(angle) * mult;
+				dz = RCOS(angle) * mult;
 			}
 
 			// [A] make limo ping in closer and in right direction

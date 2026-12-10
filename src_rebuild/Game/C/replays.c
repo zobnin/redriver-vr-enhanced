@@ -155,7 +155,7 @@ int SaveReplayToBuffer(char *buffer)
 
 #ifdef REDRIVER2_ENHANCED
 	QuestSaveStreetEvents(*header);
-	header->reserved1 = gSmartTraffic ? 1 : 0;	// the traffic of a replay drives as it did in the game
+	header->reserved1 = (gSmartTraffic ? 1 : 0) | (gBusyStreets ? 2 : 0);	// the traffic of a replay drives and spawns as it did in the game
 #endif
 	header->SavedData = MissionEndData;
 
@@ -270,6 +270,7 @@ int LoadReplayFromBuffer(char *buffer, int bytes)
 #ifdef REDRIVER2_ENHANCED
 	QuestLoadStreetEvents(*header);
 	gSmartTraffic = header->reserved1 & 1;		// replays from before the option: original traffic
+	gBusyStreets = (header->reserved1 >> 1) & 1;	// and the original traffic radius and count
 #endif
 	GameLevel = header->GameLevel;
 	GameType = (GAMETYPE)header->GameType;

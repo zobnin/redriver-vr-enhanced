@@ -58,6 +58,7 @@ extern int CivControl(CAR_DATA* cp); // 0x0002CE10
 #ifdef REDRIVER2_ENHANCED
 // Smart traffic (Options > Smart traffic): 1 while the running game uses it. Latched when a game starts, stored in replays.
 extern int gSmartTraffic;
+extern int gBusyStreets;
 extern void SwapSmartTraffic(int a, int b);
 #endif
 

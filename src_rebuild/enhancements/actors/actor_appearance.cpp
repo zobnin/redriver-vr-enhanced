@@ -49,7 +49,7 @@ void beginFrame(float fraction) {
         if (c.controlType == CONTROL_TYPE_CIV_AI && !c.inform && id != MainPlayer.targetCarId && MainPlayer.spoolXZ) {
             const auto& centre = *MainPlayer.spoolXZ;
             const float streamed = std::hypot(float(pos[0]-centre.vx), float(pos[2]-centre.vz));
-            amount = std::min(amount, inside(streamed, trafficRange, 14*256));
+            amount = std::min(amount, inside(streamed, trafficRange(gBusyStreets), 14*256));
         }
         visibility[id] = opacity(amount);
     }

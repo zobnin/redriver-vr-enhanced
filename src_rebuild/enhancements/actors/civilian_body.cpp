@@ -657,7 +657,7 @@ void QuestDrawCivilian(const PEDESTRIAN &ped) {
     if (ped.pedType == CIVILIAN) {
         const float d = std::hypot(float(ped.position.vx-MainPlayer.pos[0]), float(ped.position.vz-MainPlayer.pos[2]));
         amount = std::min(QuestAppearance::spawnEntrance(pose.born, FrameCnt-1+renderFraction),
-                          QuestAppearance::inside(d,QuestAppearance::pedestrianRange,12*256));
+                          QuestAppearance::inside(d,QuestAppearance::pedestrianRange(gBusyStreets),12*256));
     }
     const auto opacity = QuestAppearance::opacity(amount);
     if (!opacity) return;

@@ -18,16 +18,18 @@
 #define MAX_PLAYERS				16			// used for replay streams mostly
 
 #define MAX_MODEL_SLOTS			1536		// DO NOT CHANGE. No effect in upping it - limited by cell types
-#define MAX_CARS				20
+#define MAX_CARS				26		// [A] was 20; the 6 extra slots hold the busy streets traffic (civ_ai.c)
 
 #define MAX_CAR_RESIDENT_MODELS	6			// use all permanently loaded car models available
 
 #define SPECIAL_CAR_SLOT        (MAX_CAR_RESIDENT_MODELS-1)
 
 #ifdef REDRIVER2_ENHANCED
-#define MAX_PEDESTRIANS			56
+// Busy streets (civ_ai.c) admits more pedestrians; replays without it keep the original budget.
+extern int gBusyStreets;
+#define MAX_PEDESTRIANS			70
 #define MAX_SEATED_PEDS			40
-#define MAX_PLACED_PEDS			30
+#define MAX_PLACED_PEDS			(gBusyStreets ? 40 : 30)
 #else
 #define MAX_PEDESTRIANS			28
 #define MAX_SEATED_PEDS			20

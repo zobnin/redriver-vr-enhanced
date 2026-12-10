@@ -16,7 +16,7 @@ constexpr Option options[] = {
     {"lights", "Local lighting"}, {"facades", "Facade details"}, {"trees", "Tree variation"},
     {"streetScenery", "Street scenery"}, {"events", "Street events"}, {"traffic", "Background traffic"},
     {"ambience", "Street ambience"}, {"water", "Water effects"}, {"reflections", "Paint reflections"},
-    {"impactDents", "Impact dents"}, {"smartTraffic", "Smart traffic"},
+    {"impactDents", "Impact dents"}, {"smartTraffic", "Smart traffic"}, {"busyStreets", "Busy streets"},
     {"debugMenu", "Debug menu"}, {"fps", "FPS counter"}
 };
 static_assert(std::size(options) == int(Enhancement::count));

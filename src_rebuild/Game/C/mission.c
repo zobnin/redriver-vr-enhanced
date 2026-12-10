@@ -248,7 +248,11 @@ void InitialiseMissionDefaults(void)
 	tannerDeathTimer = 0;
 
 	maxPlayerCars = 1;
+#ifdef REDRIVER2_ENHANCED
+	maxCivCars = gBusyStreets ? 20 : 14;	// MAX_CARS grew by the same 6, so missions keep their free slots
+#else
 	maxCivCars = 14;
+#endif
 	maxParkedCars = 7;
 	maxCopCars = 4;
 

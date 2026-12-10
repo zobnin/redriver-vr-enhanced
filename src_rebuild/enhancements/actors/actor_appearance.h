@@ -4,7 +4,10 @@
 
 // Simulation lifetimes, interpolated once per headset frame. 255 is fully visible.
 namespace QuestAppearance {
-constexpr int pedestrianRange = 20496, trafficRange = 24000;
+// Civilians and pedestrians are retired here. Busy streets admits them farther out, so they leave later, still
+// inside the streamed map.
+inline int pedestrianRange(bool busyStreets) { return busyStreets ? 24576 : 20496; }
+inline int trafficRange(bool busyStreets) { return busyStreets ? 26000 : 24000; }
 inline float ease(float t) {
     t = std::clamp(t, 0.f, 1.f);
     return t*t*(3.f-2.f*t);

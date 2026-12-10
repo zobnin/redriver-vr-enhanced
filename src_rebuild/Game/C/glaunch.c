@@ -607,7 +607,10 @@ void State_LaunchGame(void* param)
 #ifdef REDRIVER2_ENHANCED
 	// a new game takes the Options setting; a replay keeps the one its header gave (LoadReplayFromBuffer)
 	if (gLoadedReplay == 0 && CurrentGameMode != GAMEMODE_REPLAY && CurrentGameMode != GAMEMODE_DIRECTOR && CurrentGameMode != GAMEMODE_DEMO)
+	{
 		gSmartTraffic = EnhancementEnabled(Enhancement::smartTraffic);
+		gBusyStreets = EnhancementEnabled(Enhancement::busyStreets);
+	}
 #endif
 
 	if (CurrentGameMode == GAMEMODE_DIRECTOR)

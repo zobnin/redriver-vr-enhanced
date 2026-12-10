@@ -1556,6 +1556,11 @@ void PingInPedestrians(void)
         return;
 #endif
 
+#ifdef REDRIVER2_ENHANCED
+	const int ringMult = gBusyStreets ? 12 : 8;	// about 75 m instead of 50 m
+#else
+	const int ringMult = 8;
+#endif
 	for (i = 0; i < 50; i++)
 	{
 		pinginPedAngle += 81;
@@ -1563,8 +1568,8 @@ void PingInPedestrians(void)
 		pingInDist = Random2(0) % 128 + 1536;
 
 		randomLoc.vy = baseLoc.vy;
-		randomLoc.vx = baseLoc.vx + pingInDist * FIXEDH(RSIN(pinginPedAngle) * 8);
-		randomLoc.vz = baseLoc.vz + pingInDist * FIXEDH(RCOS(pinginPedAngle) * 8);
+		randomLoc.vx = baseLoc.vx + pingInDist * FIXEDH(RSIN(pinginPedAngle) * ringMult);
+		randomLoc.vz = baseLoc.vz + pingInDist * FIXEDH(RCOS(pinginPedAngle) * ringMult);
 
 #ifdef REDRIVER2_ENHANCED
 		if (!QuestRoadMapResidentAt(randomLoc.vx, randomLoc.vz))
@@ -1908,7 +1913,8 @@ int PingOutPed(LPPEDESTRIAN pPed)
 #ifdef REDRIVER2_ENHANCED
 	// Pedestrians on an overpass or upper sidewalk can still be clearly visible.
 	const int64_t x = pPed->position.vx - MainPlayer.pos[0], z = pPed->position.vz - MainPlayer.pos[2];
-	return x*x + z*z > QuestAppearance::pedestrianRange*QuestAppearance::pedestrianRange;
+	const int64_t range = QuestAppearance::pedestrianRange(gBusyStreets);
+	return x*x + z*z > range*range;
 #else
 	int pz;
 	int px;
@@ -2382,7 +2388,8 @@ SEATEDPTR FindSeated(void)
 		const int64_t dx = seat->x - MainPlayer.pos[0], dz = seat->z - MainPlayer.pos[2];
 		const int64_t dist = dx*dx + dz*dz;
 		const int near = QuestInitialParkSeat(seat->x, seat->z) ? 4*256 : 50*256;
-		if (dist >= near*near && dist <= (72*256)*(72*256) && QuestRoadMapResidentAt(seat->x, seat->z))
+		const int64_t far = (gBusyStreets ? 92 : 72) * 256;
+		if (dist >= near*near && dist <= far*far && QuestRoadMapResidentAt(seat->x, seat->z))
 #else
 		int dx = FIXED(seat->x - MainPlayer.pos[0]);
 		int dz = FIXED(seat->z - MainPlayer.pos[2]);
