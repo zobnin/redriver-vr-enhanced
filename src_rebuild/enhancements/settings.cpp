@@ -49,9 +49,10 @@ void LoadEnhancementSettings(ini_t* config, const char* directory) {
     std::error_code error;
     const bool legacyFacades = std::filesystem::exists(dir / "quest-chicago-facade-details", error);
     for (size_t i = 0; i < switches.size(); ++i) {
-        // Smart traffic changes how civilian cars drive, so it starts off like the debug options.
+        // Smart traffic and busy streets change the original traffic, so they start off like the debug options.
         const bool fallback = i == int(Enhancement::facades) ? legacyFacades
-                            : i < int(Enhancement::debugMenu) && i != int(Enhancement::smartTraffic);
+                            : i < int(Enhancement::debugMenu) && i != int(Enhancement::smartTraffic) &&
+                              i != int(Enhancement::busyStreets);
         switches[i] = number(saved, "options", options[i].key, fallback, 1) != 0;
     }
     for (int foot = 0; foot < 2; ++foot) {
