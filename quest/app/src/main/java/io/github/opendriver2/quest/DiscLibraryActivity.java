@@ -36,6 +36,11 @@ public final class DiscLibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Once every disc is imported the library has nothing left to do: go straight to the game.
+        if (state == null && !job.isRunning() && allDiscsInstalled()) {
+            startGame();
+            return;
+        }
         File[] media = getExternalMediaDirs();
         if (media.length > 0 && media[0] != null) {
             File dir = new File(media[0], "Discs");
@@ -60,13 +65,7 @@ public final class DiscLibraryActivity extends Activity {
         status = addText(list, 18);
         driver2 = button(list, R.string.pick_d2, () -> choose(PICK_DRIVER2));
         driver = button(list, R.string.pick_d1, () -> choose(PICK_DRIVER));
-        play = button(list, R.string.play_game, () -> {
-            Intent game = new Intent(this, DriveActivity.class);
-            game.setAction(Intent.ACTION_MAIN).addCategory("com.oculus.intent.category.VR");
-            game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(game);
-            finishAndRemoveTask();
-        });
+        play = button(list, R.string.play_game, this::startGame);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         list.addView(progress);
@@ -74,6 +73,22 @@ public final class DiscLibraryActivity extends Activity {
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (inbox != null) addText(list, 14).setText(getString(R.string.folder_hint, inboxPath()));
         setContentView(scroll);
+    }
+
+    private void startGame() {
+        Intent game = new Intent(this, DriveActivity.class);
+        game.setAction(Intent.ACTION_MAIN).addCategory("com.oculus.intent.category.VR");
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(game);
+        finishAndRemoveTask();
+    }
+
+    // Both imports publish their files only after a complete, verified copy.
+    private boolean allDiscsInstalled() {
+        File root = DiscSource.dataRoot(this);
+        return new File(root, "install/Driver2CD1.bin").isFile()
+                && new File(root, "install/Driver2CD2.bin").isFile()
+                && new File(root, "DRIVER2/D1PACK1/MLADDER.PSX").isFile();
     }
 
     private TextView addText(LinearLayout list, int size) {
