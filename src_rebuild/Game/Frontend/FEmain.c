@@ -85,6 +85,11 @@ enum {
 PSXSCREEN PsxScreens[frontendScreenCount];
 #endif
 
+#ifdef REDRIVER2_ENHANCED
+// Long menus page like Driver 2's mission list: four rows between Previous and Next.
+static PSXBUTTON pagePrevious, pageNext;
+#endif
+
 #define FE_OTSIZE 16
 
 struct FE_CHARDATA
@@ -812,6 +817,9 @@ void DrawButton(PSXBUTTON* pBtn, int i)
 		else
 		{
 			if (iScreenSelect == SCREEN_MISSION && (i == 0 || i == 5) ||
+#ifdef REDRIVER2_ENHANCED
+				pBtn == &pagePrevious || pBtn == &pageNext ||
+#endif
 				iScreenSelect == SCREEN_CAR && (i == 0 || i == 2) ||
 				iScreenSelect == SCREEN_CUTSCENE && (i == 0 || i == 2) ||
 				iScreenSelect == SCREEN_TIMEOFDAY && i == 2)				// [A]
@@ -836,6 +844,110 @@ static bool PagedMenu(const PSXSCREEN* screen)
 		 (screen >= &PsxScreens[driver1MissionMiami] && screen <= &PsxScreens[driver1MissionNewYork]));
 }
 
+static const int pageRows = 4;
+
+// The page number sits on the Next row, just left of its label.
+static void DrawPageNumber(const PSXBUTTON& next, int page, int pages)
+{
+	char text[16];
+	sprintf(text, "%d / %d", page, pages);
+	// Button labels are right-aligned to x * 2 + w (see DrawButton).
+	const int label = next.x * 2 + next.w - FEStringWidth((char*)next.Name);
+	FEPrintString(text, label - 24, next.y, 4, 96, 96, 96);
+}
+
+// Driver 2's mission list pages through the missions reached so far, four at a time.
+static void DrawMissionPageNumber()
+{
+	const int first = minmaxSelections[currCity][0];
+	int count = 0;
+	while (first + count < minmaxSelections[currCity][1] && first + count <= 36 &&
+		botch[first + count].missNum <= gFurthestMission)
+		++count;
+
+	const int pages = (count + pageRows - 1) / pageRows;
+	if (pages > 1)
+		DrawPageNumber(pCurrScreen->buttons[5], 1 + (currMission - first) / pageRows, pages);
+}
+static const PSXSCREEN* pageScreen;
+static int pageFirst;
+
+// Keep the shown page on the selected row and place Previous and Next above and below it.
+static void SyncPage()
+{
+	const auto& screen = *pCurrScreen;
+	bool nav = pCurrButton == &pagePrevious || pCurrButton == &pageNext;
+	if (nav && pageScreen != pCurrScreen)
+	{
+		pCurrButton = (PSXBUTTON*)screen.buttons;
+		nav = false;
+	}
+	if (!nav)
+	{
+		if (pCurrButton < screen.buttons || pCurrButton >= screen.buttons + screen.numButtons)
+			pCurrButton = (PSXBUTTON*)screen.buttons;
+		const int row = int(pCurrButton - screen.buttons);
+		if (pageScreen != pCurrScreen || row < pageFirst || row >= pageFirst + pageRows)
+			pageFirst = row / pageRows * pageRows;
+	}
+	pageScreen = pCurrScreen;
+	if (pageFirst >= screen.numButtons)
+		pageFirst = (screen.numButtons - 1) / pageRows * pageRows;
+	if (pCurrButton == &pagePrevious && pageFirst == 0 ||
+		pCurrButton == &pageNext && pageFirst + pageRows >= screen.numButtons)
+		pCurrButton = (PSXBUTTON*)&screen.buttons[pageFirst];
+
+	const int top = screen.buttons[0].y - 40;
+	auto place = [&](PSXBUTTON& button, int slot, const char* name)
+	{
+		button = screen.buttons[0];
+		button.s_y += top + slot * 40 - button.y;
+		button.y = top + slot * 40;
+		button.action = 0;
+		button.var = -1;
+		snprintf(button.Name, sizeof(button.Name), "%s", name);
+	};
+	place(pagePrevious, 0, "Previous");
+	place(pageNext, pageRows + 1, "Next");
+}
+
+// Up and down cycle through Previous, the page's rows and Next; Previous and Next turn the page.
+static bool PagedMenuKey()
+{
+	SyncPage();
+	auto& screen = *pCurrScreen;
+	PSXBUTTON* slots[pageRows + 2] = {};
+	if (pageFirst > 0)
+		slots[0] = &pagePrevious;
+	for (int i = pageFirst; i < MIN(screen.numButtons, pageFirst + pageRows); ++i)
+		slots[1 + i - pageFirst] = &screen.buttons[i];
+	if (pageFirst + pageRows < screen.numButtons)
+		slots[pageRows + 1] = &pageNext;
+
+	if (feNewPad & (MPAD_D_UP | MPAD_D_DOWN))
+	{
+		int slot = 0;
+		while (slots[slot] != pCurrButton)
+			++slot;
+		const int step = (feNewPad & MPAD_D_UP) ? pageRows + 1 : 1;
+		do
+			slot = (slot + step) % (pageRows + 2);
+		while (!slots[slot]);
+		pCurrButton = slots[slot];
+		FESound(3);
+		return true;
+	}
+	if ((feNewPad & MPAD_CROSS) && (pCurrButton == &pagePrevious || pCurrButton == &pageNext))
+	{
+		pageFirst += pCurrButton == &pageNext ? pageRows : -pageRows;
+		pCurrButton = pageFirst > 0 ? &pagePrevious : &screen.buttons[pageFirst];
+		FESound(3);
+		bRedrawFrontend = 1;
+		return true;
+	}
+	return false;
+}
+
 static void UpdateOptionLabel(PSXBUTTON& button)
 {
 	const auto option = static_cast<Enhancement>(button.action & 255);
@@ -845,10 +957,11 @@ static void UpdateOptionLabel(PSXBUTTON& button)
 static void LayoutMenuRows(PSXSCREEN& screen, int top = 175)
 {
 	const int count = screen.numButtons;
+	const bool paged = PagedMenu(&screen);
 	for (int i = 0; i < count; ++i)
 	{
 		auto& b = screen.buttons[i];
-		const int y = top + i % 6 * 40;
+		const int y = top + (paged ? 1 + i % pageRows : i % 6) * 40;
 		b.s_y += y - b.y;
 		b.y = y;
 		b.u = (i + count - 1) % count + 1;
@@ -914,14 +1027,19 @@ void DrawScreen(PSXSCREEN *pScr)
 			
 			int firstRow = 0;
 #ifdef REDRIVER2_ENHANCED
-			if (PagedMenu(pScr))
+			if (pScr == pCurrScreen && PagedMenu(pScr))
 			{
-				firstRow = int(pCurrButton - pScr->buttons) / 6 * 6;
-				numBtnsToDraw = MIN(numBtnsToDraw, firstRow + 6);
-				char page[16];
-				sprintf(page, "%d / %d", 1 + firstRow / 6, (pScr->numButtons + 5) / 6);
-				FEPrintStringSized(page, 410, 425, 3072, 0, 96, 96, 96);
+				SyncPage();
+				firstRow = pageFirst;
+				numBtnsToDraw = MIN(numBtnsToDraw, firstRow + pageRows);
+				if (firstRow > 0)
+					DrawButton(&pagePrevious, -1);
+				if (numBtnsToDraw < pScr->numButtons)
+					DrawButton(&pageNext, -1);
+				DrawPageNumber(pageNext, 1 + firstRow / pageRows, (pScr->numButtons + pageRows - 1) / pageRows);
 			}
+			else if (iScreenSelect == SCREEN_MISSION && pScr->numButtons == 6)
+				DrawMissionPageNumber();
 #endif
 			for (i = firstRow; i < numBtnsToDraw; i++)
 				DrawButton(&pScr->buttons[i], i);
@@ -1512,6 +1630,14 @@ int HandleKeyPress(void)
 		}
 	}
 
+#ifdef REDRIVER2_ENHANCED
+	if (PagedMenu(pCurrScreen) && PagedMenuKey())
+	{
+		idle_timer = VSync(-1);
+		return 1;
+	}
+#endif
+
 	if (feNewPad & MPAD_CROSS)
 	{	
 		int action = pCurrButton->action >> 8;
@@ -1856,7 +1982,8 @@ void QuestFrontendFrame(GameMenuKey key)
 	if (feNewPad) questStartError = NULL;
 	if (HandleKeyPress() && pNewScreen)
 		SetupScreenSprts(pNewScreen);
-	if (pCurrScreen==&PsxScreens[phoneScreen] && Driver1Story::showRoom())
+	if (pCurrScreen==&PsxScreens[phoneScreen] && Driver1Story::showRoom() &&
+		pCurrButton != &pagePrevious && pCurrButton != &pageNext)
 		Driver1Story::preview(int(pCurrButton-pCurrScreen->buttons));
 	if (questStartError)
 		FEPrintString((char*)questStartError, 320, 450, 2, 128, 96, 80);
