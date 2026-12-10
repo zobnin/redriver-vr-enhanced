@@ -4,7 +4,7 @@ struct ini_t;
 
 enum class Enhancement {
     grade, haze, shadows, lights, facades, trees, streetScenery, events,
-    traffic, ambience, water, reflections, debugMenu, fps, count
+    traffic, ambience, water, reflections, impactDents, debugMenu, fps, count
 };
 
 enum class DriveCamera : char { chase = 0, bumper = 2, seat = 3 };

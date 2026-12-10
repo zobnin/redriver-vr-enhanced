@@ -8,7 +8,7 @@ Sit facing forward when the city loads. Turn or lean to look around, steer with 
 
 Each game uses its own vehicle handling. ReactPhysics3D simulates loose street furniture against cars, nearby buildings, the road and other dislodged objects. A knocked-over prop stays where it settles for the rest of the ride and can be hit again.
 
-Open **Options** on the main menu to toggle graphics, street scenery, events, background traffic and ambience for both games. The port saves each change. Draw distance, detailed cars and the driver-seat camera are always available.
+Open **Options** on the main menu to toggle graphics, street scenery, events, background traffic, ambience and impact dents for both games. The port saves each change. Draw distance, detailed cars and the driver-seat camera are always available.
 
 After a story mission, select **Continue** on the original **Mission Complete** screen to advance. Driver 2 carries the mission state into the next assignment and writes a checkpoint in the app’s files. **Undercover → Driver 2 → Load Game** resumes at that checkpoint. **Replay Mission** and **View Cutscenes** use the original unlocks. On the result screen, **Save game** saves the checkpoint again, **Film Director** opens the replay editor and **Quick Replay** plays back the run. **Save replay** creates a numbered Chase recording under **Replays**. Use the left stick and **A** in the director, or **B** to return to the result.
 

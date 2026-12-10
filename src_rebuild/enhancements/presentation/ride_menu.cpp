@@ -107,6 +107,7 @@ void resetMissionStat(MenuItem row) {
             car->totalDamage = 0;
             std::fill(std::begin(car->ap.damage), std::end(car->ap.damage), 0);
             car->ap.flags &= ~0xf; // Refit missing hubcaps.
+            ResetImpactDents(car->id);
             DentCar(car);
             car->ap.needsDenting = 0;
         }

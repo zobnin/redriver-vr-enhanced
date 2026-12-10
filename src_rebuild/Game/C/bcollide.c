@@ -18,6 +18,7 @@
 #ifdef REDRIVER2_ENHANCED
 #include "event.h"
 #include "pass.h"
+#include "denting.h"
 #endif
 
 extern int gCameraBoxOverlap;
@@ -379,6 +380,16 @@ int DamageCar3D(CAR_DATA *cp, LONGVECTOR4* delta, int strikeVel, CAR_DATA *pOthe
 	                                            : damageFromCarD2(cp, delta, scaledImpact, pOtherCar);
 	if (!dented) return 0;
 
+#ifdef REDRIVER2_ENHANCED
+	// Cops nudging each other and a lead car that only takes damage from the player
+	// keep their bodywork, like their damage bars.
+	const bool copsOnly = cp->controlType == CONTROL_TYPE_PURSUER_AI && pOtherCar->controlType == CONTROL_TYPE_PURSUER_AI;
+	const bool shieldedLead = cp->controlType == CONTROL_TYPE_LEAD_AI && pOtherCar->controlType != CONTROL_TYPE_PLAYER &&
+	                          (IsDriver1City(GameLevel) || cp->ai.l.takeDamage == 0);
+	if (!copsOnly && !shieldedLead)
+		ImpactDentFromLever(cp, *delta, MIN((scaledImpact / 350 + 512) * 3 >> 3, 1143));
+#endif
+
 	int kludge;
 	int player_id = GetPlayerId(cp);
 
@@ -414,8 +425,20 @@ void DamageCar(CAR_DATA *cp, CDATA2D *cd, CRET2D *collisionResult, int strikeVel
 
 	if (IsDriver1City(GameLevel))
 	{
+#ifdef REDRIVER2_ENHANCED
+		const int hx = collisionResult->hit.vx - cd->x.vx, hz = collisionResult->hit.vz - cd->x.vz;
+		const int wallNose = FIXEDH(cd->axis[0].vx * hx + cd->axis[0].vz * hz);
+		const int wallDoor = FIXEDH(cd->axis[1].vx * hx + cd->axis[1].vz * hz);
+		const int wallRegion = CarDamageRegion(wallNose, wallDoor, 260);
+		const int before = cp->ap.damage[wallRegion];
+#endif
 		if (Driver1::damageFromWall(*cp, *cd, *collisionResult, strikeVel))
+		{
+#ifdef REDRIVER2_ENHANCED
+			ImpactDentFromSide(cp, wallNose, wallDoor, cp->ap.damage[wallRegion] - before);
+#endif
 			CollisionSound(player_id, cp, strikeVel / 600, 0);
+		}
 		return;
 	}
 
@@ -450,6 +473,9 @@ void DamageCar(CAR_DATA *cp, CDATA2D *cd, CRET2D *collisionResult, int strikeVel
 		}
 
 		ApplyDamage(cp, region, value, 0);
+#ifdef REDRIVER2_ENHANCED
+		ImpactDentFromSide(cp, nose, door, value);
+#endif
 		CollisionSound(player_id, cp, impact, 0);
 	}
 }

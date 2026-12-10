@@ -40,6 +40,7 @@ Open **Options** on the main menu. Each row shows the current state. Select it t
 | Street scenery / Street events | Added furniture, small objects and wires / interactive incidents |
 | Background traffic / Street ambience | Background road vehicles, aircraft and boats / district and pedestrian sounds |
 | Water effects / Paint reflections | Waves and reflected horizon / sky reflections on bodywork |
+| Impact dents | Bodywork dents around the point of each hit, on top of the original damage zones |
 
 Menu choices are saved to `enhancements.ini` under the enhancement save directory. An existing `quest-chicago-facade-details` marker supplies the initial facade preference until the menu has saved its own settings. In a new profile facade details, the debug menu and the FPS counter start off. Turn on the debug menu using the last row in **Options**. Its **FPS counter** switch controls the in-game frame-rate display. The debug menu's facade control uses the same preference. [Settings and defaults](../src_rebuild/enhancements/settings.cpp)
 

@@ -15,5 +15,14 @@ extern void DrawHubcap(float fraction);
 
 extern void SetupSpecDenting(char *loadbuffer); // 0x0003B240
 
+#ifdef REDRIVER2_ENHANCED
+// Impact dents: cosmetic dents around the point of each hit (Options > Impact dents).
+extern void ImpactDentFromLever(CAR_DATA* cp, const int* lever, int value);	// car contact, lever from the cog in world space
+extern void ImpactDentFromSide(CAR_DATA* cp, int nose, int door, int value);	// wall contact in the car's physics axes
+extern void ApplyImpactDents(CAR_DATA* cp, MODEL* clean);
+extern void ResetImpactDents(int carId);
+extern void SwapImpactDents(int a, int b);
+#endif
+
 
 #endif

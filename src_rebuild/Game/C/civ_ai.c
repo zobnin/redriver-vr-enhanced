@@ -1506,6 +1506,9 @@ int PingOutCar(CAR_DATA * cp)
 	
 	cp->inform = NULL;
 
+#ifdef REDRIVER2_ENHANCED
+	ResetImpactDents(cp->id);
+#endif
 	ClearMem((char*)cp, sizeof(CAR_DATA));
 
 	cp->controlType = CONTROL_TYPE_NONE;
