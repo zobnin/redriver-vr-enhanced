@@ -117,7 +117,8 @@ struct Chunk {
 };
 int chunksAcross, chunksDown, maxExtent, shadowFrame = -1;
 std::vector<Chunk> chunks;
-constexpr int roadStep = 1024;
+// Ground tiles sit on a 1024-unit grid in Driver 2 and a 1500-unit grid in Driver 1.
+int roadStep() { return IsDriver1City(GameLevel) ? 1500 : 1024; }
 // World-space neighbours in local yaw order (+X, -Z, -X, +Z at yaw zero).
 using RoadKey = std::array<int, 5>; // World X, Z, centre Y and half-rise along world X and Z.
 std::map<RoadKey, unsigned> roadNeighbours;
@@ -245,9 +246,12 @@ struct RoadBed {
     RoadPlane plane;
 };
 
+// Driver 1 tiles reach 15 to 45 units past each grid line, and their floor
+// slabs also carry a ceiling. Only the first face needs to lie on the grid.
 RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (&ids)[4], bool driver1) {
     const int hx = std::abs(int(vertices[ids[0]].vx)), hz = std::abs(int(vertices[ids[0]].vz));
-    if (std::abs(hx - roadStep/2) > 32 || std::abs(hz - roadStep/2) > 32) return {};
+    const int half = roadStep() / 2, reach = driver1 ? 48 : 32;
+    if (std::abs(hx - half) > reach || std::abs(hz - half) > reach) return {};
     int y[4]{};
     unsigned corners = 0;
     for (int id : ids) {
@@ -271,7 +275,7 @@ RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (
         const auto& v = vertices[i];
         if (std::abs(int(v.vx)) > hx || std::abs(int(v.vz)) > hz) return {};
         const float bedY = center + dx * v.vx / (2.f * hx) + dz * v.vz / (2.f * hz);
-        if (std::abs(v.vy - bedY) > (driver1 ? 2 : 8)) return {};
+        if (!driver1 && std::abs(v.vy - bedY) > 8) return {};
     }
     return {hx, hz, halfRise - delta / 2, {center, dx ? halfRise : 0, dz ? halfRise : 0}};
 }
@@ -408,8 +412,9 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
         unsigned char ids[4] = {data->v0, data->v1, data->v2, (kind & 1) ? data->v3 : data->v2};
         if (*std::max_element(ids, ids + 4) >= geometry->num_vertices)
             continue;
-        if (i == 0 && ground && (mesh->shape_flags & SHAPE_FLAG_ROAD) && !grass &&
-            (kind & 1) && (!IsDriver1City(GameLevel) || result.bottom - result.top <= 2)) {
+        // Driver 1 grass and floor slabs overlap their neighbours like its roads.
+        if (i == 0 && ground && (kind & 1) &&
+            (IsDriver1City(GameLevel) || ((mesh->shape_flags & SHAPE_FLAG_ROAD) && !grass))) {
             bed = measureRoadBed(vertices, geometry->num_vertices, ids, IsDriver1City(GameLevel));
             result.road = bed.plane;
         }
@@ -542,8 +547,8 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
             if (bed.spanX) {
                 auto& corner = output.back();
                 const double x = double(v.vx) / bed.spanX, z = double(v.vz) / bed.spanZ;
-                corner.roadEdgeX = std::lround(x * (roadStep/2 - bed.spanX));
-                corner.roadEdgeZ = std::lround(z * (roadStep/2 - bed.spanZ));
+                corner.roadEdgeX = std::lround(x * (roadStep()/2 - bed.spanX));
+                corner.roadEdgeZ = std::lround(z * (roadStep()/2 - bed.spanZ));
                 corner.roadEdgeY = std::lround((bed.plane.riseX ? x : z) * bed.trimY);
             }
         }
@@ -1062,7 +1067,7 @@ bool placementExists(const Placement& item, bool skipSubmitted) {
 bool roadKey(const CELL_OBJECT& object, RoadKey& key) {
     const int model = modelsInfo[object.type].groundModel;
     if (model < 0 || modelsInfo[model].road.center == INT_MAX || (object.yang & 15) ||
-        object.pos.vx % roadStep || object.pos.vz % roadStep)
+        object.pos.vx % roadStep() || object.pos.vz % roadStep())
         return false;
     const auto& plane = modelsInfo[model].road;
     const int outward[] = {plane.riseX, -plane.riseZ, -plane.riseX, plane.riseZ};
@@ -1090,10 +1095,11 @@ void indexRoadEdges() {
                 roadNeighbours.emplace(key, 0);
         }
     constexpr int dx[] = {1, 0, -1, 0}, dz[] = {0, -1, 0, 1};
+    const int step = roadStep();
     for (auto& [key, mask] : roadNeighbours) {
         const auto [cx, cz, cy, riseX, riseZ] = key;
         for (int d = 0; d < 4; ++d) {
-            const int x = cx + roadStep * dx[d], z = cz + roadStep * dz[d];
+            const int x = cx + step * dx[d], z = cz + step * dz[d];
             const int edgeY = cy + dx[d] * riseX + dz[d] * riseZ;
             // Distinct decks can occupy the same map square. Match both ends
             // of the edge, including transitions between a slope and a landing.
