@@ -204,6 +204,12 @@ int Driver1LegacyPlayerBody(int city, int model) {
     return bodies[city - CITY_MIAMI][model - 1];
 }
 
+bool Driver1SpareBodyPages(int body) {
+    const int player = residentCarModels[0];
+    const auto* city = cityBodies();
+    return player < 8 || player == body || player == city[0] || player == city[1];
+}
+
 int Driver1BodyModel(int slot, int civilianModel, const int* modelOffsets) {
     if (civilianModel < 1 || civilianModel > 2) return civilianModel;
     // Newcastle supplies one detailed player body and two distinct civilian bodies for the credits.
@@ -219,17 +225,22 @@ int Driver1BodyModel(int slot, int civilianModel, const int* modelOffsets) {
 }
 
 void LoadDriver1CarPages(int& sector, const XYPAIR* special, int count) {
-    const int playerBody = GameLevel <= CITY_NEWYORK && residentCarModels[0] >= 8 ? residentCarModels[0] : 0;
     pages = {};
     palettes.clear();
     auto& banks = carTpages[GameLevel];
     std::fill(banks + 4, std::end(banks), -1);
     const auto* city = cityBodies();
+    // A mission's player car or a street scene's cab.
+    int spareBody = 0;
+    for (int slot = 0; GameLevel <= CITY_NEWYORK && !spareBody && slot < MAX_CAR_RESIDENT_MODELS; ++slot) {
+        const int body = residentCarModels[slot];
+        if (body >= 8 && body != city[0] && body != city[1]) spareBody = body;
+    }
     for (int i = 0; i < count; ++i) {
         const int start = sector, bytes = special[i].y, id = special[i].x;
         sector += (bytes + 2047) / 2048;
         const int model = GameLevel == CITY_GARAGE && i / 2 == 1 ? Driver1::garageParkedModel : 8 + i / 2;
-        int pair = model == city[0] ? 0 : model == city[1] ? 1 : model == playerBody ? 2 : -1;
+        int pair = model == city[0] ? 0 : model == city[1] ? 1 : model == spareBody ? 2 : -1;
         if (pair < 0 || unsigned(id) >= unsigned(tpage_amount) || bytes < 4 || bytes > 65536) continue;
         const int index = 2 * pair + i % 2;
         std::vector<char> block((sector - start) * 2048);

@@ -262,7 +262,8 @@ int parkCar(VECTOR p, int yaw, int model) {
     if (!clear(p.vx, p.vz, p.vy, 1400) || !CellEmpty(&check, 300, true))
         return -1;
     LONGVECTOR4 pos{p.vx, p.vy, p.vz};
-    return CreateStationaryCivCar(yaw & 4095, 0, 0, &pos, model, model ? int(next(6)) : 0, 0);
+    // Police and detailed bodies such as the cab keep their own paint.
+    return CreateStationaryCivCar(yaw & 4095, 0, 0, &pos, model, model > 0 && model <= 4 ? int(next(6)) : 0, 0);
 }
 int bodyModel(bool cargo) {
     int best = -1, score = -1;

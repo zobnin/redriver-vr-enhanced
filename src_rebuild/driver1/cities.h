@@ -11,6 +11,8 @@ inline constexpr int missionBody(int ps1Slot, int playerModel) {
     if (ps1Slot == 0) return playerModel;
     return unsigned(ps1Slot) <= 3 ? ps1Slot - 1 : -1;
 }
+// San Francisco and New York carry the PS1 cab (texture set D, with its roof sign) as body 9.
+inline constexpr int taxiBody(int city) { return city == CITY_FRISCO || city == CITY_NEWYORK ? 9 : -1; }
 inline constexpr int chassisRow(int body) { return body >= 8 ? body - 8 : body + 5; }
 // The port keeps police in resident slot 3 and the two civilian bodies in slots 2 and 1.
 inline constexpr int missionResidentSlot(int ps1Slot) { return ps1Slot == 0 ? 0 : 4 - ps1Slot; }

@@ -343,6 +343,10 @@ void SetupResidentModels()
 		// Give the finale's unmarked police their own slot for fixed black paint.
 		if (gCurrentMissionNumber == Driver1Story::presidentsRun)
 			residentCarModels[SPECIAL_CAR_SLOT] = 1;
+		// Slot 4 repeats a civilian body. Street scenes use it for the city's cab; traffic skips detailed bodies.
+		const int taxi = Driver1::taxiBody(GameLevel);
+		if (taxi >= 0 && Driver1SpareBodyPages(taxi))
+			residentCarModels[4] = taxi;
 #endif
 		return;
 	}

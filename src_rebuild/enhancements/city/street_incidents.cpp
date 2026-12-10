@@ -3,6 +3,7 @@
 #include <cmath>
 #include <vector>
 #include "street_event_site.h"
+#include "driver1/cities.h"
 #include "driver1/runtime/chassis.h"
 #include "street_events.h"
 #include "street_gunfire.h"
@@ -204,9 +205,16 @@ bool roadPoint(const Road& r, VECTOR& p) {
     p.vy = h;
     return true;
 }
-// A pickup has a short, forward cabin and a van has a full-length roof.
+bool realTaxi(int model) {
+    return IsDriver1City(GameLevel) && model >= 0 && model == Driver1::taxiBody(GameLevel);
+}
+// Use the city's own cab when it is resident. Otherwise take a saloon and add a roof sign:
+// a pickup has a short, forward cabin and a van has a full-length roof.
 // Prefer a centred passenger cabin from the car models resident in this city.
 int passengerCarModel() {
+    for (int i = 0; i < MAX_CAR_RESIDENT_MODELS; ++i)
+        if (realTaxi(residentCarModels[i]) && gCarCleanModelPtr[i])
+            return residentCarModels[i];
     int best = -1, bestError = 1000;
     for (int i = 0; i < SPECIAL_CAR_SLOT; ++i) {
         auto* mesh = gCarCleanModelPtr[i];
@@ -438,7 +446,7 @@ bool startIncident(Event kind, const Road& r, int sign) {
     }
     case Event::taxi:
         success = addActor(0, pavement, (heading() + 2048) & 4095);
-        if (success)
+        if (success && !realTaxi(model))
             taxiSigns[scene.vehicles[0].car->id] = true;
         aim(0, at(curb, 0), 37);
         break;
