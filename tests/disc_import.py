@@ -29,6 +29,11 @@ def make_disc(mask):
             serial: b"PS-X EXE".ljust(SECTOR, b"\0"),
             "DRIVER2": {"DATA": {"FEFONT.BNK": b"font"}, "GFX": {"FONT2.FNT": b"font"},
                         "MISSIONS": {"MISSIONS.BLK": b"missions"}, "FRONTEND.BIN": b"ui", "FMV": movies}}
+    return iso(tree)
+
+
+def iso(tree):
+    """Lay out a nested dict of names and bytes as a 2,048-byte-sector ISO 9660 image."""
     blocks = [bytearray(SECTOR) for _ in range(17)]
 
     def append(value):

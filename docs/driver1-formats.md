@@ -1,6 +1,6 @@
 # Driver for PlayStation — disc formats, import and runtime
 
-The supported US disc boots `SLUS_008.42`. Each city LEV holds geometry, textures, vehicle models, streets and physical surfaces. A separate mission container supplies all cities. The importer keeps coordinates in Driver 1 units, translates the data layout and installs a pack that the shared renderer can read. Driver 1 mission and vehicle code lives in its own runtime. [Importer](../src_rebuild/driver1/import.cpp) · [Runtime](../src_rebuild/driver1/runtime)
+The supported US disc boots `SLUS_008.42`. The importer reads `SYSTEM.CNF` first and rejects any other release by name, for example a European `SLES` disc, because every file size, digest and executable offset it checks belongs to the US release. Each city LEV holds geometry, textures, vehicle models, streets and physical surfaces. A separate mission container supplies all cities. The importer keeps coordinates in Driver 1 units, translates the data layout and installs a pack that the shared renderer can read. Driver 1 mission and vehicle code lives in its own runtime. [Importer](../src_rebuild/driver1/import.cpp) · [Runtime](../src_rebuild/driver1/runtime)
 
 ## Disc layout
 

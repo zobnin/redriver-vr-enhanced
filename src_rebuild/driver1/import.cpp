@@ -10,6 +10,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -227,6 +228,20 @@ constexpr Resource levels[] = {
 };
 constexpr Resource chicago{10915840,"6e45900ed6d89f1cad0783fa38c419810ae4056a9805ceaac5a0a989fdf963cc"};
 constexpr char alternateChicago[] = "7bda219b6d4f2b0f347227bd4e7764755d7c64c23e1502e5776d6a33cd4137c0";
+// Every size, digest and executable offset here belongs to the US release. Name any
+// other release at once rather than at its first differing file.
+void requireUsRelease(const Disc& disc) {
+    auto boot = PS1::bootExecutable(disc);
+    std::transform(boot.begin(), boot.end(), boot.begin(), [](unsigned char c) { return char(toupper(c)); });
+    if (boot == "SLUS_008.42") return;
+    if (!disc.find({"DRIVER","MISSIONS","MISSION.BLK"}))
+        throw runtime_error("Not a Driver disc (boots " + boot + "). Choose the US Driver disc, SLUS_008.42.");
+    const auto prefix = boot.substr(0, 4);
+    const char* region = prefix == "SLES" || prefix == "SCES" ? "European " :
+                         prefix == "SLPS" || prefix == "SLPM" || prefix == "SCPS" ? "Japanese " : "";
+    throw runtime_error(std::string("The ") + region + "Driver disc " + boot +
+                        " is not supported. Import the US disc, SLUS_008.42.");
+}
 struct Work {
     fs::path path;
     explicit Work(fs::path parent) {
@@ -241,6 +256,7 @@ std::string Driver1::importDisc(int fd, const std::string& dataRoot, const std::
     try {
         const fs::path root(dataRoot), parent = root / "DRIVER2";
         Disc disc(fd);
+        requireUsRelease(disc);
         const auto sky = disc.resource({"DRIVER","DATA","SKY.BIN"}, 228988);
         verify(sky, "5759046d17e8b9c47aaf4ac2c0a1305387292503f3e373a890615e3410a5aabf", "SKY.BIN");
         auto music = disc.resource({"DRIVER","SOUND","MUSIC.BIN"}, 886840);

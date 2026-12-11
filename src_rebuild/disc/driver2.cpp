@@ -56,15 +56,7 @@ void installDefaultConfig(const fs::path& root) {
 }
 
 int identify(const PS1::Disc& disc) {
-    const auto system = disc.find({"SYSTEM.CNF"});
-    if (!system) throw std::runtime_error("Missing PlayStation boot record");
-    const auto data = disc.read(*system, 8192);
-    std::string boot(data.begin(),data.end());
-    auto start = boot.find("cdrom:");
-    if (start != std::string::npos) start = boot.find_first_not_of("\\/ ", start+6);
-    if (start == std::string::npos) throw std::runtime_error("Invalid PlayStation boot record");
-    const auto name = boot.substr(start, boot.find_first_of(";\r\n ",start)-start);
-    const auto exe = disc.find({name});
+    const auto exe = disc.find({PS1::bootExecutable(disc)});
     if (!exe || exe->size < 2048) throw std::runtime_error("Missing PlayStation executable");
     auto header = disc.read({exe->sector, 2048}, 2048);
     if (memcmp(header.data(), "PS-X EXE", 8)) throw std::runtime_error("Invalid PlayStation executable");

@@ -94,4 +94,15 @@ Bytes Disc::resource(Path path, size_t exactSize) const {
     if (!e || e->size != exactSize) throw runtime_error("Missing or unsupported disc resource: " + path.end()[-1]);
     return read(*e, exactSize);
 }
+
+std::string bootExecutable(const Disc& disc) {
+    const auto system = disc.find({"SYSTEM.CNF"});
+    if (!system) throw runtime_error("Missing PlayStation boot record");
+    const auto data = disc.read(*system, 8192);
+    const std::string boot(data.begin(), data.end());
+    auto start = boot.find("cdrom:");
+    if (start != std::string::npos) start = boot.find_first_not_of("\\/ ", start+6);
+    if (start == std::string::npos) throw runtime_error("Invalid PlayStation boot record");
+    return boot.substr(start, boot.find_first_of(";\r\n ", start)-start);
+}
 }

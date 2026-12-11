@@ -26,4 +26,6 @@ private:
     int64_t byteSize;
     Extent root{};
 };
+// The executable named by SYSTEM.CNF, such as SLUS_008.42.
+std::string bootExecutable(const Disc& disc);
 }
