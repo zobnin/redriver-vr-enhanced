@@ -91,9 +91,38 @@ struct Runtime {
 void message(const char* text, int priority = 2, int seconds = 2) {
     if (text && *text) SetMissionMessage(const_cast<char*>(text), priority, seconds);
 }
-int carAt(int x, int z, int heading, int model, int palette, int flags = 0) {
+bool tracked(int slot) {
+    if (slot < 0) return false;
+    if (std::find(std::begin(vm.parked), std::end(vm.parked), slot) != std::end(vm.parked)) return true;
+    for (const auto& t : vm.targets)
+        if (t.car == slot) return true;
+    return false;
+}
+// Busy streets can fill every slot. Make room by removing the farthest plain traffic car.
+bool freeTrafficSlot() {
+    CAR_DATA* farthest = nullptr;
+    int64_t best = -1;
+    for (int i = 0; i < MAX_CARS; ++i) {
+        auto& c = car_data[i];
+        if (c.controlType != CONTROL_TYPE_CIV_AI || reservedSlots[i] || tracked(i) ||
+            (c.controlFlags & (CONTROL_FLAG_COP | CONTROL_FLAG_COP_SLEEPING)) || Driver1::recordedTrafficCar(i))
+            continue;
+        const int64_t dx = int64_t(c.hd.where.t[0]) - MainPlayer.pos[0], dz = int64_t(c.hd.where.t[2]) - MainPlayer.pos[2];
+        if (dx * dx + dz * dz > best) {
+            best = dx * dx + dz * dz;
+            farthest = &c;
+        }
+    }
+    return farthest && PingOutCar(farthest);
+}
+int spawnParked(int heading, int x, int z, int model, int palette, int flags = 0, int residentSlot = -1) {
     LONGVECTOR4 pos{x, 10000, z, 0};
-    return CreateStationaryCivCar(heading, 0, 0, &pos, model, palette, flags);
+    int slot = CreateStationaryCivCar(heading, 0, 0, &pos, model, palette, flags, residentSlot);
+    if (slot < 0 && freeTrafficSlot()) slot = CreateStationaryCivCar(heading, 0, 0, &pos, model, palette, flags, residentSlot);
+    return slot;
+}
+int carAt(int x, int z, int heading, int model, int palette, int flags = 0) {
+    return spawnParked(heading, x, z, model, palette, flags);
 }
 void updatePolice() {
     CopsAllowed = vm.police && vm.cops > 0;
@@ -651,8 +680,9 @@ static bool runMissionTick() {
             for (int j = 0; j < a[0]; ++j) {
                 const int* pos = a + 1 + 3 * j;
                 const int body = policeModelSlot();
-                LONGVECTOR4 start{pos[1], 10000, pos[2], 0};
-                int slot = CreateStationaryCivCar(pos[0], 0, 0, &start, residentCarModels[body], 0, CONTROL_FLAG_COP, body);
+                // An index left from an earlier car would link the objective to whatever traffic now holds its slot.
+                if (unsigned(j) < std::size(vm.parked)) vm.parked[j] = -1;
+                int slot = spawnParked(pos[0], pos[1], pos[2], residentCarModels[body], 0, CONTROL_FLAG_COP, body);
                 if (slot >= 0) {
                     InitCopState(&car_data[slot], nullptr);
                     car_data[slot].ai.p.justPinged = 0;
@@ -837,6 +867,24 @@ bool depleteChaseTarget() {
     if (threshold <= 0 || threshold > UINT16_MAX) return false;
     if (car.totalDamage < threshold) car.totalDamage = threshold;
     return true;
+}
+
+bool protectedCar(int slot) {
+    if (!current || slot < 0) return false;
+    // Losing the gang car is part of the objective, and the script fails the mission when it goes.
+    if (slot == vm.gangCar) return false;
+    for (unsigned i = 0; i < std::size(vm.targets); ++i) {
+        const auto& t = vm.targets[i];
+        // Bait for a Trap clears the marker but keeps watching the pursuer in slot zero.
+        if (t.car == slot && (t.active || (i == 0 && vm.vars[71]))) return true;
+    }
+    return false;
+}
+
+void forgetCar(int slot) {
+    if (!current) return;
+    for (int& parked : vm.parked)
+        if (parked == slot) parked = -1;
 }
 
 void resetTimer() {

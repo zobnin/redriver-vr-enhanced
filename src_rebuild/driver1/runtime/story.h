@@ -55,6 +55,10 @@ int policeModelSlot();
 bool step();
 void resetTimer();
 bool depleteChaseTarget();
+// A car the script still tracks. Traffic and police housekeeping must leave it in the world.
+bool protectedCar(int slot);
+// The slot is about to hold a different car.
+void forgetCar(int slot);
 bool nearRoadblockDestination(int x, int z, int footprint);
 const char* title();
 const char* failureText();

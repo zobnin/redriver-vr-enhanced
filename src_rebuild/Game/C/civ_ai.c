@@ -207,7 +207,10 @@ int InitCar(CAR_DATA* cp, int direction, LONGVECTOR4* startPos, unsigned char co
 	VECTOR tmpStart;
 #ifdef REDRIVER2_ENHANCED
 	QuestForgetEventCar(cp);
-	if (IsDriver1City(GameLevel)) Driver1::forgetTrafficCar(CAR_INDEX(cp));
+	if (IsDriver1City(GameLevel)) {
+		Driver1::forgetTrafficCar(CAR_INDEX(cp));
+		Driver1Story::forgetCar(CAR_INDEX(cp));
+	}
 #endif
 
 	ClearMem((char*)cp, sizeof(CAR_DATA));
@@ -1848,6 +1851,8 @@ int CheckPingOut(CAR_DATA * cp)
 	// Recorded pings are relative to the lead. Their birth ring can already
 	// be outside the normal player-centred traffic radius.
 	if (IsDriver1City(GameLevel) && Driver1::recordedTrafficCar(cp->id)) return 1;
+	// The script still needs this car, however far Tanner drives from it.
+	if (IsDriver1City(GameLevel) && Driver1Story::protectedCar(cp->id)) return 1;
 #endif
 	dx = MainPlayer.spoolXZ->vx - cp->hd.where.t[0];
 	dz = MainPlayer.spoolXZ->vz - cp->hd.where.t[2];

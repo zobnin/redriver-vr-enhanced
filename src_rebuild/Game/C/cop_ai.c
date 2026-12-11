@@ -21,6 +21,7 @@
 #include "pres.h"
 #ifdef REDRIVER2_ENHANCED
 #include "driver1/runtime/chase_ai.h"
+#include "driver1/runtime/story.h"
 #include "driver1/runtime/surface.h"
 #include "driver1/runtime/vehicle_physics.h"
 #include "scenery.h"
@@ -1074,7 +1075,12 @@ void ControlCopDetection(void)
 		cp = &car_data[MAX_CARS-1];
 
 		do {
+#ifdef REDRIVER2_ENHANCED
+			// A Driver 1 mission pursuer waits for Tanner out of sight, e.g. the bait car in Bait for a Trap.
+			if (cp->controlType == CONTROL_TYPE_PURSUER_AI && !Driver1Story::protectedCar(CAR_INDEX(cp)))
+#else
 			if (cp->controlType == CONTROL_TYPE_PURSUER_AI)
+#endif
 			{
 				vec.vx = cp->hd.where.t[0];
 				vec.vz = cp->hd.where.t[2];
