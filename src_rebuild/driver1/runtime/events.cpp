@@ -21,6 +21,8 @@
 #include <cmath>
 #include <cstdio>
 #include <optional>
+#include <cstring>
+#include <vector>
 
 namespace {
 struct Route {
@@ -153,10 +155,141 @@ struct Vehicle {
         MulMatrix0(&inv_camera_matrix, &rotation, &eye);
         gte_SetRotMatrix(&eye);
         QuestTranslateScenery(centre);
-        QuestDrawRigidMesh(mesh, combointensity);
+        QuestDrawRigidMesh(mesh, GetMapSceneryColour());
     }
 };
+// Ambient objects on the PS1 city event lists: Miami's bridge cars, blimp and airliner and
+// the two Los Angeles airliners. PS1 0x31df4 moves them; only the flags they use are kept.
+struct CityEvent {
+    enum : unsigned {
+        bankDamping = 0x1, fixedHeading = 0x2, restartAtEnd = 0x10, steered = 0x40,
+        reverseAtEnd = 0x1000, descend = 0x2000, climb = 0x4000,
+    };
+    static constexpr int startDelay = 100, slowRadius = 6000, slowSpeed = 160, arrivalRadius = 1500;
+    static constexpr int landedY = 300, ceilingY = -40000;
+    struct Record {
+        char model[12];
+        uint32_t flags;
+        int16_t speed, height, angle[3], endDelay, count, pad;
+    };
+    static_assert(sizeof(Record) == 32);
+    Record record{};
+    XYPAIR points[Driver1::MonorailPath::capacity]{};
+    int modelIndex{-1}, target{}, speed{}, delay{}, bank{};
+    bool waiting{}, reverse{};
+    VECTOR_NOPAD position{};
+    short angle[3]{}; // X, Y and Z rotation; Y is the heading back along the path
+    RigidRenderPose previous{}, frame{};
+
+    RigidRenderPose pose() const { return {position, angle[1] + 1024, angle[0], angle[2]}; }
+
+    void restart() {
+        position = {points[0].x, record.height, points[0].y};
+        speed = record.flags & restartAtEnd ? record.speed : 0;
+        target = 1;
+        delay = startDelay;
+        waiting = true;
+        reverse = false;
+        bank = 0;
+        previous = frame = pose();
+    }
+
+    void step() {
+        previous = pose();
+        const unsigned flags = record.flags;
+        if (!waiting) speed = std::min(speed + 1, int(record.speed));
+        const int dx = position.vx - points[target].x, dz = position.vz - points[target].y;
+        int distance = 10000;
+        if (std::abs(dx) <= 10000 && std::abs(dz) <= 10000) distance = int(std::sqrt(double(dx * dx + dz * dz)));
+        if (distance < slowRadius && (speed > slowSpeed || waiting)) speed = std::max(speed - 3, 0);
+        int heading;
+        if (flags & steered) {
+            if (target + 1 >= record.count && speed > 40) speed -= 2;
+            heading = angle[1];
+            if (!delay && !waiting) {
+                const int error = 2048 - ((angle[1] - ratan2(dx, dz) + 2048) & 4095);
+                bank = bank > error ? std::max(bank - 32, error) : std::min(bank + 32, error);
+                heading += bank >> (flags & bankDamping ? 6 : 4);
+                angle[0] = bank >> 2;
+            }
+            // PS1 0x89B64: the hull's sway, indexed by its X and height.
+            static constexpr unsigned char sway[32] = {0, 2, 4, 5, 6, 5, 4, 2, 0, 2, 6, 8, 12, 7, 5, 4,
+                                                       2, 1, 4, 0, 3, 6, 9, 12, 17, 20, 15, 10, 8, 6, 4, 2};
+            angle[2] = sway[((position.vx + position.vy) >> 8) & 31] - (speed >> 1);
+            if (!(flags & fixedHeading)) angle[1] = heading;
+        } else {
+            heading = ratan2(dx, dz) & 4095;
+            if (!(flags & fixedHeading)) angle[1] = heading;
+        }
+        if (delay) --delay;
+        else waiting = false;
+        heading &= 4095;
+        position.vx -= (speed * RSIN(heading)) >> 12;
+        position.vz -= (speed * RCOS(heading)) >> 12;
+        // The descent rate doubles outside the day variant.
+        if (!delay && flags & descend) position.vy = std::min(position.vy + (gTimeOfDay == TIME_DAY ? 10 : 20), landedY);
+        if (!delay && flags & climb) position.vy = std::max(position.vy - 40, ceilingY);
+        if (distance >= arrivalRadius) return;
+        target += reverse ? -1 : 1;
+        if (target >= 0 && target < record.count) return;
+        delay = record.endDelay;
+        speed = 0;
+        if (flags & reverseAtEnd && !(flags & restartAtEnd)) {
+            target += reverse ? 2 : -2;
+            reverse = !reverse;
+        } else restart();
+    }
+
+    void prepareFrame(float fraction) { frame = InterpolateRigidPose(previous, pose(), fraction); }
+
+    void draw() const {
+        if (modelIndex < 0) return;
+        MODEL* mesh = modelpointers[modelIndex];
+        const auto& centre = frame.position;
+        if (!mesh || !mesh->num_vertices) return;
+        const int64_t dx = centre.vx - camera_position.vx, dz = centre.vz - camera_position.vz;
+        const int64_t range = CityViewRadius(GameLevel) + mesh->bounding_sphere;
+        if (dx * dx + dz * dz > range * range || !QuestEyeSphereInView(centre, mesh->bounding_sphere)) return;
+        MATRIX rotation = identity, eye;
+        RotMatrixX(frame.pitch, &rotation);
+        RotMatrixZ(frame.roll, &rotation);
+        RotMatrixY(frame.heading, &rotation);
+        MulMatrix0(&inv_camera_matrix, &rotation, &eye);
+        gte_SetRotMatrix(&eye);
+        QuestTranslateScenery(centre);
+        QuestDrawRigidMesh(mesh, GetMapSceneryColour());
+    }
+};
+
+std::vector<CityEvent> loadCityEvents(const char* city) {
+    std::vector<CityEvent> events;
+    char path[64];
+    snprintf(path, sizeof(path), "D1PACK1\\EVENTS\\%s.BIN", city);
+    if (!FileExists(path)) return events;
+    std::vector<char> data(4096);
+    const int length = LoadfileSeg(path, data.data(), 0, int(data.size()));
+    if (length < 4) return events;
+    int count, offset = 4;
+    memcpy(&count, data.data(), 4);
+    for (int i = 0; i < count; ++i) {
+        CityEvent event;
+        if (offset + int(sizeof(event.record)) > length) break;
+        memcpy(&event.record, data.data() + offset, sizeof(event.record));
+        offset += sizeof(event.record);
+        const int points = event.record.count;
+        if (points < 2 || points > int(std::size(event.points)) || offset + points * 8 > length) break;
+        memcpy(event.points, data.data() + offset, points * 8);
+        offset += points * 8;
+        event.record.model[sizeof(event.record.model) - 1] = 0;
+        event.modelIndex = FindModelIdxWithName(event.record.model);
+        std::copy_n(event.record.angle, 3, event.angle);
+        event.restart();
+        events.push_back(event);
+    }
+    return events;
+}
 Vehicle scripted, metro[6];
+std::vector<CityEvent> cityEvents;
 constexpr int hydeStreetPickup = Driver1Story::base + 23;
 std::optional<int> roofY;
 constexpr int movingPointRadius = 1887436800;
@@ -249,6 +382,12 @@ void drawEvent() {
 namespace Driver1 {
 void initMetro() {
     for (auto& vehicle : metro) vehicle = {};
+    cityEvents.clear();
+    if (GameLevel == CITY_MIAMI) cityEvents = loadCityEvents("MIAMI");
+    if (GameLevel == CITY_LA) {
+        cityEvents = loadCityEvents("LA");
+        return;
+    }
     if (GameLevel == CITY_FRISCO) {
         // The disc has two opposing tracks on each of three streets. Hyde Street
         // Pickup takes control of the second waterfront car for the rendezvous.
@@ -278,14 +417,17 @@ void stepMetro() {
         vehicle.rememberPose();
         vehicle.advance();
     }
+    for (auto& event : cityEvents) event.step();
 }
 
 void prepareMetroFrame(float fraction) {
     for (auto& vehicle : metro) vehicle.prepareFrame(fraction);
+    for (auto& event : cityEvents) event.prepareFrame(fraction);
 }
 
 void drawMetro() {
     for (const auto& train : metro) train.draw();
+    for (const auto& event : cityEvents) event.draw();
 }
 
 int writeTramColliders(CELL_OBJECT* output, int capacity) {

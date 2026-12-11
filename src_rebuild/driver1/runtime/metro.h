@@ -3,7 +3,8 @@
 
 struct CELL_OBJECT;
 namespace Driver1 {
-inline bool hasRailTraffic(int city) { return city == CITY_MIAMI || city == CITY_FRISCO; }
+// Trains, streetcars and the ambient objects of the PS1 city event lists.
+inline bool hasEventTraffic(int city) { return city == CITY_MIAMI || city == CITY_FRISCO || city == CITY_LA; }
 void initMetro();
 void stepMetro();
 void prepareMetroFrame(float fraction);

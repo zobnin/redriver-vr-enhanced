@@ -364,7 +364,7 @@ void BeginDriveFrame(float alpha, const DriveView& listener, int cutsceneFade) {
         QuestPrepareHelicopters(fraction);
         QuestPrepareEventFrame(fraction);
         if (Driver1Story::mission(gCurrentMissionNumber)) Driver1Story::prepareEventFrame(fraction);
-        if (Driver1::hasRailTraffic(GameLevel)) Driver1::prepareMetroFrame(fraction);
+        if (Driver1::hasEventTraffic(GameLevel)) Driver1::prepareMetroFrame(fraction);
         QuestPrepareFrameLights();
         QuestGpuProfile::Scope shadows(QuestGpuProfile::Pass::Shadows);
         QuestPrepareSunShadows();
@@ -533,7 +533,7 @@ void DriveTick(const DriveInput& input) {
         }
     }
     if (Driver1Story::mission(gCurrentMissionNumber)) Driver1Story::captureEventStep();
-    if (Driver1::hasRailTraffic(GameLevel)) Driver1::stepMetro();
+    if (Driver1::hasEventTraffic(GameLevel)) Driver1::stepMetro();
     QuestCaptureEventStep();
     StepGame();
     if (GameType == GAME_MISSION) QuestStepMissionTitle();
@@ -592,7 +592,7 @@ static void drawDriveWorld(const VECTOR& basePosition, bool rear, bool mirrorCit
     setupYet = 0;
     DrawMapPSX(&ObjectDrawnValue,mirrorCity ? 24 : -1);
     DrawCityEventModels();
-    if (Driver1::hasRailTraffic(GameLevel)) Driver1::drawMetro();
+    if (Driver1::hasEventTraffic(GameLevel)) Driver1::drawMetro();
     if (Driver1Story::mission(gCurrentMissionNumber)) Driver1Story::drawEvent();
     if (mirrorCity) QuestDrawIncident();
     else QuestDrawStreets();

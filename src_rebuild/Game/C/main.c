@@ -633,7 +633,7 @@ void State_GameInit(void* param)
 	}
 
 #ifdef REDRIVER2_ENHANCED
-	if (Driver1::hasRailTraffic(GameLevel)) Driver1::initMetro();
+	if (Driver1::hasEventTraffic(GameLevel)) Driver1::initMetro();
 	Driver1Story::initGarageDoor();
 #endif
 	int_garage_door();

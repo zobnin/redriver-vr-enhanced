@@ -14,6 +14,7 @@ extern "C" {
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <stdexcept>
 #include <sys/file.h>
@@ -156,6 +157,38 @@ void importExecutableData(const Disc& disc, const fs::path& pack) {
             point+=8;
         }
         save(dest/(std::string(event.file)+".BIN"),path);
+    }
+    // Ambient objects from the Miami and Los Angeles event lists, which the runtime moves
+    // with the PS1 rules. Each record: model name[12], flags, speed, height, the X/Y/Z
+    // angles, the delay at the end of the path, the point count and the X/Z points.
+    struct CityEvents { const char* file; std::initializer_list<size_t> offsets; };
+    const CityEvents lists[] = {
+        {"MIAMI", {0x79da0,0x79ddc,0x79e18,0x79e54,0x79e90,0x79ecc,0x79f08,0x79f44,0x79f80,0x7a214}},
+        {"LA", {0x7a28c,0x7a250}}};
+    for (const auto& list : lists) {
+        Bytes out;
+        auto put16=[&](unsigned v){ out.push_back(v&255); out.push_back(v>>8&255); };
+        auto put32=[&](unsigned v){ put16(v&0xffff); put16(v>>16); };
+        put32(unsigned(list.offsets.size()));
+        for (const size_t offset : list.offsets) {
+            const auto* definition=exe.data()+offset;
+            const char* name=reinterpret_cast<const char*>(exe.data()+le32(definition+12)-0xf800);
+            char model[12]{};
+            strncpy(model,name,sizeof(model)-1);
+            out.insert(out.end(),model,model+sizeof(model));
+            put32(le32(definition+4));
+            out.insert(out.end(),definition+10,definition+12);
+            out.insert(out.end(),definition+48,definition+50);
+            out.insert(out.end(),definition+32,definition+38);
+            out.insert(out.end(),definition+46,definition+48);
+            Bytes points;
+            for (const auto* point=exe.data()+le32(definition)-0xf800+8; le32(point)!=0xffffff; point+=8)
+                points.insert(points.end(),point,point+8);
+            put16(unsigned(points.size()/8));
+            put16(0);
+            out.insert(out.end(),points.begin(),points.end());
+        }
+        save(dest/(std::string(list.file)+".BIN"),out);
     }
 }
 Bytes panorama(const Bytes& sky, const Driver1::City& city) {
