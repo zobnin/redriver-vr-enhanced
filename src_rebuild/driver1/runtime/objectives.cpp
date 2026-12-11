@@ -201,12 +201,16 @@ void beginScene() {
     vm.sceneEye[1] = scenePosition(vm.route[2 * vm.cameraTrack + 1], car);
     const auto& a = vm.route[2 * vm.actorTrack];
     const auto& b = vm.route[2 * vm.actorTrack + 1];
-    const bool fromCar = (a[3] & 8) || (!a[0] && !a[2]);
-    const bool toCar = (b[3] & 8) || (!b[0] && !b[2]);
+    // Flag 8 sends an actor to the door facing the other point, flag 16 to the door on the far side
+    // (the PS1 route resolver picks the nearer or farther door). The Rescue's passengers use 16.
+    const bool fromCar = (a[3] & 0x18) || (!a[0] && !a[2]);
+    const bool toCar = (b[3] & 0x18) || (!b[0] && !b[2]);
     const auto& outside = fromCar ? b : a;
+    const bool farDoor = ((fromCar ? a : b)[3] & 0x18) == 0x10;
     const int cs = RCOS(car.hd.direction), sn = RSIN(car.hd.direction);
-    const int side =
+    int side =
         int64_t(outside[0] - car.hd.where.t[0]) * cs - int64_t(outside[2] - car.hd.where.t[2]) * sn < 0 ? -1 : 1;
+    if (farDoor) side = -side;
     const int offset = side * (car.ap.carCos->colBox.vx + CityLength(GameLevel, 45));
     const XZPAIR door{car.hd.where.t[0] + FIXED(offset * cs), car.hd.where.t[2] - FIXED(offset * sn)};
     int start = 0;
