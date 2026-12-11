@@ -180,8 +180,16 @@ void main() {
     casterCoverage = solidCar ? 1.-fract(material.x)*(512./255.) : 1.;
     casterOwner = solidCar ? uint(material.x) : groupData; // The car VAO supplies the one-based slot here.
     vec3 relative = (solidCar ? vertex : world) - camera;
+    // The map stores height. Level faces of a caster, such as the pavement
+    // inside Driver 1 building models, can lie flush with the street tiles or
+    // 1-2 units above them. Record them 6 units lower so a flush receiver never
+    // compares against its own height. Walls keep their depth: lowering them
+    // would lift their shadow off the ground. The normal index sets one of
+    // its two low bits on faces flatter than 45 degrees.
+    bool level = n < 32 ? (n & 3) != 0 : n == 33 || n == 37 || n == 47;
+    float casterDepth = relative.y + (!solidCar && level ? 6.0 : 0.0);
     gl_Position = vec4((relative.xz - relative.y*sunProjection.xy)*sunProjection.z,
-                        relative.y*sunProjection.w,1.0);
+                        casterDepth*sunProjection.w,1.0);
     return;
 #else
     if (wireWeight > 0.0 && n != 46) {
