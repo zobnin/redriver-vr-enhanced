@@ -452,6 +452,8 @@ void CopControl1(CAR_DATA *cp)
 	desiredSteerAngle = 0;
 
 	cp->wheelspin = 0;
+	// The two holds below set the handbrake; release it once the cop may drive again.
+	cp->handbrake = 0;
 	currentSpeed = FIXEDH(cp->hd.wheel_speed);
 	const bool d1 = IsDriver1City(GameLevel);
 
