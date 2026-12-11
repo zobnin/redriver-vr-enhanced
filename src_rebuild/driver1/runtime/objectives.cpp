@@ -523,9 +523,14 @@ bool sceneCamera(VECTOR& eye, SVECTOR& direction) {
     const int frame = std::min(vm.sceneFrame, vm.sceneLength);
     auto interpolate = [&](int a, int b) { return a + int(int64_t(b-a)*frame/vm.sceneLength); };
     eye = {interpolate(start.vx,end.vx), interpolate(start.vy,end.vy), interpolate(start.vz,end.vz)};
+    // Follow the first actor on its own timeline; once it boards, keep looking at the door
+    // where its pedestrian vanished instead of jumping to the scene-wide interpolation.
     const auto& actor = vm.actors[0];
-    VECTOR target{interpolate(actor.from.x,actor.to.x), 0, interpolate(actor.from.z,actor.to.z)};
-    target.vy = -MapHeight(&target) - CityLength(GameLevel,140);
+    const int duration = std::max(1, actor.duration);
+    const int tick = std::clamp(vm.sceneFrame - actor.startTick, 0, duration);
+    VECTOR target{actor.from.x + int(int64_t(actor.to.x - actor.from.x) * tick / duration), MainPlayer.pos[1],
+                  actor.from.z + int(int64_t(actor.to.z - actor.from.z) * tick / duration)};
+    target.vy = -MapHeight(&target) - 130; // Same height advanceScene gives the pedestrian.
     if (actor.ped) {
         const auto& p = actor.ped->position;
         target = {p.vx, p.vy, p.vz};
