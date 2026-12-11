@@ -4151,6 +4151,14 @@ void DoThunder(void)
 }
 
 
+// Rain intensity of the current tick without advancing the rain ramp or wetness.
+int CurrentRainIntensity(int weather)
+{
+	if (weather != WEATHER_RAIN || gEffectsTimer < 41 || NoRainIndoors)
+		return -1;
+	return gRainCount;
+}
+
 // [D] [T]
 int StepRainIntensity(int weather)
 {

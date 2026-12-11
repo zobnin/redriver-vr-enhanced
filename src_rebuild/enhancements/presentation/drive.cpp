@@ -400,6 +400,8 @@ void DriveTick(const DriveInput& input) {
         havePreviousPose = true;
         const bool hadScriptCamera = Driver1::Flyby::cameraActive();
         Driver1::Flyby::advance();
+        // The flyby holds the world still, but rain keeps falling past its camera.
+        if (!pauseflag) CityWeather::step(CurrentRainIntensity(gWeather));
         if (hadScriptCamera && playerOwnsCamera()) {
             carView = char(PreferredCamera(false));
             footView = char(PreferredCamera(true));

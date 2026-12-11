@@ -112,6 +112,7 @@ extern void RequestThunder(); // 0x0003A120
 
 extern void DoThunder(); // 0x0003A144
 int StepRainIntensity(int weather);
+int CurrentRainIntensity(int weather);
 extern void DoWeather(int weather); // 0x0003A000
 
 
