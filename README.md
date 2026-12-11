@@ -57,6 +57,8 @@ cd data
 3. **Select the discs on the Quest.** Open **REDRIVER: VR ENHANCED** under **Unknown Sources** in the headset library. Choose **Select Driver 2 discs**, open **Downloads** and select both images together or one at a time. The importer recognises them in either order. Once Driver 2 disc 1 is installed, **Select Driver (USA)** becomes available. Importing the first game's cities and story can take a few minutes.
 4. **Choose Play.** The disc library shows which discs are installed. You can reopen it from the headset library to add the first Driver later.
 
+**Updates.** At launch the app checks the latest release on GitHub. When a newer version is out, it offers to download and install it: choose **Update**, **Later** or **Skip this version**. Allow installs from this app if the headset asks, then confirm the system installer. Imported discs and saves are kept. Without a network connection the game starts after a few seconds as usual. The installed build must be signed with the same key as the release APK.
+
 If the system file picker is unavailable, open the app once to create its disc folder. Copy your images into `Android/media/io.github.opendriver2.quest/Discs` over USB, then press the relevant disc selection button. The app lists the files in that folder directly. [Quest controls and settings](quest/README.md)
 
 ## Credits

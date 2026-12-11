@@ -16,4 +16,18 @@
     <string name="disc_done">Driver 2 · Disc %1$d installed.</string>
     <string name="driver_done">Driver installed.</string>
     <string name="failed">Could not import %1$s. %2$s</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_title">Update available</string>
+    <string name="update_offer">Version %1$s is available. You have %2$s.\n\nDownload it (%3$s) and install? Imported discs and saves are kept.</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip">Skip this version</string>
+    <string name="update_downloading">Downloading version %1$s… %2$d%%</string>
+    <string name="update_installing">Preparing the installation…</string>
+    <string name="update_confirm">Confirm the installation in the system dialog. Then start the game again from the library.</string>
+    <string name="update_done">Update installed. Start the game again from the library.</string>
+    <string name="update_cancelled">Update cancelled.</string>
+    <string name="update_conflict">This build is signed with a different key than the update. Install the new APK manually with adb.</string>
+    <string name="update_bad_checksum">The download is damaged (checksum mismatch).</string>
+    <string name="update_failed">Could not update. %1$s</string>
 </resources>

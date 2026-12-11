@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.text.format.Formatter;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -27,20 +28,22 @@ import java.util.Locale;
 
 public final class DiscLibraryActivity extends Activity {
     private static final int PICK_DRIVER = 1, PICK_DRIVER2 = 2;
+    // Longest wait for GitHub before an installed game starts without the update check.
+    private static final int LAUNCH_CHECK_TIMEOUT_MS = 4000;
     private File inbox;
-    private TextView status, message;
-    private ProgressBar progress;
+    private TextView status, message, updateText;
+    private ProgressBar progress, updateProgress;
     private Button driver, driver2, play;
     private final DiscImportJob job = DiscImportJob.INSTANCE;
+    private final AppUpdate updater = AppUpdate.INSTANCE;
     private final Runnable refresh = this::render;
+    private boolean prompted;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // Once every disc is imported the library has nothing left to do: go straight to the game.
-        if (state == null && !job.isRunning() && allDiscsInstalled()) {
-            startGame();
-            return;
-        }
+        // Once every disc is imported the library has nothing left to do: go straight to the
+        // game, unless the update check finds a newer release first.
+        boolean autoStart = state == null && !job.isRunning() && !updater.isBusy() && allDiscsInstalled();
         File[] media = getExternalMediaDirs();
         if (media.length > 0 && media[0] != null) {
             File dir = new File(media[0], "Discs");
@@ -71,8 +74,39 @@ public final class DiscLibraryActivity extends Activity {
         list.addView(progress);
         message = addText(list, 16);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        updateProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgress.setMax(100);
+        list.addView(updateProgress);
+        updateText = addText(list, 16);
+        updateText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (inbox != null) addText(list, 14).setText(getString(R.string.folder_hint, inboxPath()));
         setContentView(scroll);
+
+        if (state != null || updater.isBusy()) return;
+        if (autoStart) updateText.setText(R.string.update_checking);
+        updater.check(this, LAUNCH_CHECK_TIMEOUT_MS, release -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (release != null) offerUpdate(release, autoStart);
+            else if (autoStart) startGame();
+        });
+    }
+
+    private void offerUpdate(AppUpdate.Release release, boolean thenPlay) {
+        if (prompted) return;
+        prompted = true;
+        updateText.setText("");
+        String size = release.size > 0 ? Formatter.formatShortFileSize(this, release.size) : "?";
+        Runnable decline = () -> { if (thenPlay) startGame(); };
+        new AlertDialog.Builder(this).setTitle(R.string.update_title)
+                .setMessage(getString(R.string.update_offer, release.version, AppUpdate.installedVersion(this), size))
+                .setPositiveButton(R.string.update_now, (dialog, which) -> updater.download(this, release))
+                .setNegativeButton(R.string.update_later, (dialog, which) -> decline.run())
+                .setNeutralButton(R.string.update_skip, (dialog, which) -> {
+                    AppUpdate.skip(this, release);
+                    decline.run();
+                })
+                .setOnCancelListener(dialog -> decline.run())
+                .show();
     }
 
     private void startGame() {
@@ -109,10 +143,12 @@ public final class DiscLibraryActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         job.observe(refresh);
+        updater.observe(refresh);
     }
 
     @Override protected void onStop() {
         job.removeObserver(refresh);
+        updater.removeObserver(refresh);
         super.onStop();
     }
 
@@ -123,15 +159,20 @@ public final class DiscLibraryActivity extends Activity {
         boolean chicago = new File(root, "DRIVER2/LEVELS/CHICAGO.LEV").isFile();
         boolean campaign = new File(root, "DRIVER2/D1PACK1/MLADDER.PSX").isFile();
         status.setText(getString(R.string.disc_status, state(first), state(second), state(campaign)));
-        boolean idle = !job.isRunning();
+        boolean idle = !job.isRunning() && !updater.isBusy();
         driver2.setEnabled(idle);
         driver.setEnabled(idle && (first || chicago));
         // Existing PC installs can use loose levels or custom image paths in config.ini.
         boolean existingInstall = new File(root, "config.ini").isFile()
                 && !new File(root, "install/.driver2-import.lock").exists();
         play.setEnabled(idle && (first || chicago || existingInstall));
-        progress.setVisibility(idle ? View.GONE : View.VISIBLE);
+        progress.setVisibility(job.isRunning() ? View.VISIBLE : View.GONE);
         message.setText(job.message());
+        if (updater.isBusy() || !updater.message().isEmpty()) updateText.setText(updater.message());
+        int percent = updater.percent();
+        updateProgress.setVisibility(updater.isBusy() ? View.VISIBLE : View.GONE);
+        updateProgress.setIndeterminate(percent < 0);
+        if (percent >= 0) updateProgress.setProgress(percent);
         if (idle) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -191,6 +232,6 @@ public final class DiscLibraryActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (!job.isRunning()) super.onBackPressed();
+        if (!job.isRunning() && !updater.isBusy()) super.onBackPressed();
     }
 }
