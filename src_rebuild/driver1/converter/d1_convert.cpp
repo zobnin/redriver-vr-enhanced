@@ -478,6 +478,63 @@ bool MergeDonorTextures(ConvertContext& c, TexInfo& tex, std::vector<char>& name
 	return true;
 }
 
+// 4-bit texels of a permanent D1 page (128 bytes per row, low nibble first), unpacked like decomp_asm.
+bool UnpackPermPage(const ConvertContext& c, int page, std::vector<unsigned char>& pixels)
+{
+	int perm = FindPermIndex(c.d1Tex, page), start, size;
+	if (perm < 0 || !PermPageRange(c.d1, c.d1Tex, perm, start, size))
+		return false;
+
+	const unsigned char* src = (const unsigned char*)c.d1.Data(c.d1.GetLumpInfo().tpage_offset + start);
+	const unsigned char* end = src + size;
+	const int palettes = *(const int*)src;
+	if (palettes < 0 || 4 + palettes * kClutBytes >= size)
+		return false;
+
+	src += 4 + palettes * kClutBytes;
+	pixels.assign(0x8000, 0);
+	for (int out = 0x7fff; out >= 0;)
+	{
+		if (src >= end)
+			return false;
+		const signed char run = (signed char)*src++;
+		const int count = run < 0 ? 2 - run : run + 1;
+		if (src + (run < 0 ? 1 : count) > end)
+			return false;
+		for (int i = 0; i < count && out >= 0; ++i)
+			pixels[out--] = run < 0 ? *src : src[i];
+		src += run < 0 ? 1 : count;
+	}
+	return true;
+}
+
+// San Francisco's CARSHAD entry starts one texel right of its image. The shadow then loses its left fade and samples a
+// column of index 0, which the subtractive blend draws as a hard dark band along one side of every car.
+void AlignCarShadow(const ConvertContext& c, TexInfo& tex, const std::vector<char>& names)
+{
+	const int nameOfs = FindName(names, "CARSHAD");
+	for (int p = 0; nameOfs >= 0 && p < (int)c.d1Tex.pages.size(); p++)
+		for (TEXINF& t : tex.pages[p].tex)
+		{
+			std::vector<unsigned char> pixels;
+			if (t.nameoffset != nameOfs || t.x == 0 || t.width == 0 || !UnpackPermPage(c, p, pixels))
+				continue;
+
+			auto texel = [&](int x, int y) { const int b = pixels[y * 128 + x / 2]; return x & 1 ? b >> 4 : b & 15; };
+			bool rightFull = true, leftFull = true;
+			for (int y = t.y; y < t.y + t.height && y < 256; y++)
+			{
+				rightFull &= texel(t.x + t.width - 1, y) == 0;
+				leftFull &= texel(t.x - 1, y) == 0;
+			}
+			if (rightFull && !leftFull)
+			{
+				t.x--;
+				Log(c.log, "textures: CARSHAD moved one texel left onto its image");
+			}
+		}
+}
+
 // Driver 1 has no Tanner shadow: TSHADOW is the car shadow texture on a permanent page
 bool AddTextureAlias(ConvertContext& c, TexInfo& tex, std::vector<char>& names, const char* alias, const char* target)
 {
@@ -548,6 +605,7 @@ bool ConvertTextures(ConvertContext& c)
 		c.out.tpages.insert(c.out.tpages.end(), data, data + size);
 	}
 
+	AlignCarShadow(c, tex, names);
 	if (!MergeDonorTextures(c, tex, names) || !AddTextureAlias(c, tex, names, "TSHADOW", "CARSHAD"))
 		return false;
 
