@@ -40,6 +40,8 @@ struct Train {
     bool shuttle{};
     int halfWheelbase{};
     int pitch{};
+    // Units a tick, the gain each tick and the ticks before departure.
+    int speed{}, acceleration{}, delay{};
 };
 
 struct Vehicle {
@@ -65,6 +67,7 @@ struct Vehicle {
             return false;
         }
         train->shuttle = service == Service::shuttle;
+        train->speed = route.speed;
         position = {route.points[0].x, route.height, route.points[0].y};
         heading = ratan2(route.points[1].x - position.vx, route.points[1].y - position.vz);
         rememberPose();
@@ -90,6 +93,19 @@ struct Vehicle {
         train->pitch = DIFF_ANGLES(0, ratan2(front - back, 2 * train->halfWheelbase));
     }
 
+    // PS1 0x31580 puts the Hyde Street car at X -200,000 on its westbound track, so that it
+    // reaches the stop as the 105-second limit runs out. It waits 100 ticks, then gains a
+    // unit of speed each tick.
+    void departFromX(int x) {
+        train->travel = std::abs(route.points[0].x - x);
+        train->speed = 0;
+        train->acceleration = 1;
+        train->delay = 100;
+        placeOnRails();
+        rememberPose();
+        prepareFrame(1);
+    }
+
     void useTramModel(const char* name, int halfWheelbase) {
         if (!train) return;
         modelIndex = FindModelIdxWithName(name);
@@ -109,7 +125,12 @@ struct Vehicle {
 
     void advance() {
         if (!train) return;
-        train->travel += route.speed;
+        if (train->delay) {
+            --train->delay;
+            return;
+        }
+        train->speed = std::min(train->speed + train->acceleration, int(route.speed));
+        train->travel += train->speed;
         if (!train->shuttle)
             train->travel = std::min(train->travel, train->path.length());
         placeOnRails();
@@ -375,7 +396,8 @@ void resetEvent(int number) {
     if (number == base + 47) missionEvent = loadMissionEvent("SPEEDBOAT", E::spray | E::steered | E::missionHeld);
     else if (number == base + 19)
         missionEvent = loadMissionEvent("HELICOPTER", E::missionTracked | E::rotor | E::steered | E::missionHeld);
-    else if (modelName) scripted.load(modelName, Service::missionTrain);
+    else if (modelName && scripted.load(modelName, Service::missionTrain) && number == hydeStreetPickup)
+        scripted.departFromX(-200000);
 }
 
 void activateEventMarker(int slot) {
