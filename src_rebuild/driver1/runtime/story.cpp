@@ -41,10 +41,24 @@ std::array<Script, 118> scripts;
 std::array<Offer, 4> choicesAt;
 int playingChoice = -1;
 int replayMission = -1;
+int replayNext = -1; // The ladder node of the stage that follows the replayed one.
 int count;
 bool ready, pending, atRoom, finishedMission, introPending;
 int scriptIndex(int id) {
     return id >= 53 && id <= 64 ? id - 9 : id >= 1 && id <= 44 ? id - 1 : -1;
+}
+// Scripts 44 to 55 have no title: the ladder runs them as later stages of a listed job.
+constexpr int firstContinuation = presidentsRun - base + 1;
+// The next stage of a passed job, if the ladder reaches one before the job ends.
+// A phone room, another listed job, a city change or the end of the story ends it.
+int continuationAfter(int node) {
+    for (unsigned steps = 0, i = unsigned(nodes[node].next); steps < nodes.size() && i < nodes.size(); ++steps) {
+        const Node& n = nodes[i];
+        if (n.type == drive) return scriptIndex(n.data) >= firstContinuation ? int(i) : -1;
+        if (n.type != movie && n.type != quitOnFail && n.type != jump) return -1;
+        i = unsigned(n.next);
+    }
+    return -1;
 }
 
 bool decode(int index) {
@@ -339,13 +353,32 @@ const char* replay(int number) {
         checkpoint() != Checkpoint::complete)
         return "This mission is unavailable";
     progress = {};
+    if (number != interview)
+        for (int i = 0; i < int(nodes.size()); ++i)
+            if (nodes[i].type == drive && base + scriptIndex(nodes[i].data) == number) {
+                progress.node = i;
+                break;
+            }
     replayMission = number;
+    replayNext = -1;
     pending = true;
     atRoom = introPending = false;
     GameType = GAME_MISSION;
     return nullptr;
 }
 bool replaying() { return replayMission >= 0; }
+bool continueReplay() {
+    const int stage = replayNext;
+    replayNext = -1;
+    if (!replaying() || stage < 0 || progress.node < 0) return false;
+    // Play the films between the stages, as the story does.
+    for (int i = nodes[progress.node].next; i != stage; i = nodes[i].next)
+        if (nodes[i].type == movie && !playMovie(nodes[i].data)) return true;
+    progress.node = stage;
+    replayMission = base + scriptIndex(nodes[stage].data);
+    if (!launchMission(replayMission)) SetState(STATE_INITFRONTEND);
+    return true;
+}
 bool launching() {
     return pending;
 }
@@ -448,7 +481,10 @@ bool optionalFailure() {
            nodes[nodes[beforeMission.node].next].type == ifOk;
 }
 bool finish(bool success) {
-    if (replaying()) return true;
+    if (replaying()) {
+        replayNext = success && progress.node >= 0 ? continuationAfter(progress.node) : -1;
+        return true;
+    }
     if (!success && !optionalFailure()) return true;
     if (!finishedMission) {
         progress.passed = success;

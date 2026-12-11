@@ -87,12 +87,32 @@ void explore() {
         restore(checkpoint);
         check(completed && movies.empty() && snapshot() == checkpoint, "replaying credits changed progress or repeated a film");
         completed = false;
+        std::set<int> stages;
         for (int number = story::base; number <= story::presidentsRun; ++number) {
             check(!story::replay(number) && story::replaying(), "completed campaign could not replay a job");
             story::dispatch();
             check(state == STATE_GAMELAUNCH && gCurrentMissionNumber == number, "replay launched the wrong job");
             check(story::finish(true) && story::save() && snapshot() == checkpoint, "replaying a job changed progress");
+            // A replay continues through the job's untitled stages, then returns to the menu.
+            for (int stage = 0; story::continueReplay(); ++stage) {
+                check(stage < 3 && state == STATE_GAMELAUNCH && gCurrentMissionNumber > story::presidentsRun &&
+                      stages.insert(gCurrentMissionNumber).second, "replay launched a wrong or repeated stage");
+                check(story::finish(true) && story::save() && snapshot() == checkpoint, "replaying a stage changed progress");
+            }
         }
+        // The ladder never runs script 52.
+        check(stages.size() == 11 && !stages.count(story::base + 52), "replays missed a later stage of a job");
+        movies.clear();
+        check(!story::replay(story::base + 3), "could not replay Case for a Key");
+        story::dispatch();
+        check(story::finish(true) && story::continueReplay() && gCurrentMissionNumber == story::base + 46 &&
+              movies == std::vector<int>{24}, "Case for a Key did not continue to the exchange");
+        check(story::finish(true) && story::continueReplay() && gCurrentMissionNumber == story::base + 47 &&
+              movies == std::vector<int>({24, 65}), "the exchange did not continue to the boat chase");
+        check(story::finish(true) && !story::continueReplay(), "the boat chase continued past its job");
+        check(!story::replay(story::base + 3), "could not replay Case for a Key");
+        story::dispatch();
+        check(story::finish(false) && !story::continueReplay(), "a failed stage continued the replay");
         check(!story::replay(story::interview), "completed campaign could not replay the interview");
         story::dispatch();
         check(gCurrentMissionNumber == story::interview, "replay launched the wrong interview");

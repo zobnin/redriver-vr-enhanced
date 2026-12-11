@@ -725,8 +725,10 @@ void State_GameComplete(void* param)
 				NoPlayerControl=quick_replay=AutoDirect=0;
 				CurrentGameMode=WantedGameMode=GAMEMODE_NORMAL;
 				if (Driver1Story::replaying()) {
-					RestoreGameVars();
-					SetState(STATE_INITFRONTEND);
+					if (!Driver1Story::continueReplay()) {
+						RestoreGameVars();
+						SetState(STATE_INITFRONTEND);
+					}
 				} else
 					Driver1Story::dispatch();
 				return;

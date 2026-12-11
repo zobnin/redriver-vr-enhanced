@@ -36,6 +36,8 @@ Checkpoint checkpoint();
 const char* start(bool resume);
 const char* replay(int number);
 bool replaying();
+// After a replayed stage: plays the films and launches the job's next stage, if it has one.
+bool continueReplay();
 const char* choose(int index);
 int choices();
 const char* choiceTitle(int index);
