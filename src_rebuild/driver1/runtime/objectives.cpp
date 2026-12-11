@@ -72,6 +72,7 @@ struct Runtime {
     bool scriptStopsPlayer = false;
     int sceneSize = 0, sceneFrame = 0, sceneLength = 0;
     int actorTrack = 0, cameraTrack = 1;
+    bool sceneFollowsEvent = false; // Opcode 111 0: the scene camera looks at the mission's object.
     struct SoundCue {
         int ticks = -1, sample = 0, volume = 0, pitch = 4096;
         bool speech = false;
@@ -195,6 +196,7 @@ VECTOR scenePosition(const int* point, const CAR_DATA& playerCar) {
 void beginScene() {
     vm.sceneFrame = 0;
     vm.sceneLength = 1;
+    vm.sceneFollowsEvent = false;
     gStopPadReads = 1;
     const auto& car = car_data[MainPlayer.playerCarId];
     vm.sceneEye[0] = scenePosition(vm.route[2 * vm.cameraTrack], car);
@@ -527,13 +529,20 @@ bool sceneCamera(VECTOR& eye, SVECTOR& direction) {
     const int frame = std::min(vm.sceneFrame, vm.sceneLength);
     auto interpolate = [&](int a, int b) { return a + int(int64_t(b-a)*frame/vm.sceneLength); };
     eye = {interpolate(start.vx,end.vx), interpolate(start.vy,end.vy), interpolate(start.vz,end.vz)};
+    VECTOR target;
+    // PS1 0x3D3C0 aims 300 units above the followed object.
+    if (vm.sceneFollowsEvent && eventPosition(target)) {
+        target.vy -= 300;
+        PointAtTarget(&eye, &target, &direction);
+        return true;
+    }
     // Follow the first actor on its own timeline; once it boards, keep looking at the door
     // where its pedestrian vanished instead of jumping to the scene-wide interpolation.
     const auto& actor = vm.actors[0];
     const int duration = std::max(1, actor.duration);
     const int tick = std::clamp(vm.sceneFrame - actor.startTick, 0, duration);
-    VECTOR target{actor.from.x + int(int64_t(actor.to.x - actor.from.x) * tick / duration), MainPlayer.pos[1],
-                  actor.from.z + int(int64_t(actor.to.z - actor.from.z) * tick / duration)};
+    target = {actor.from.x + int(int64_t(actor.to.x - actor.from.x) * tick / duration), MainPlayer.pos[1],
+              actor.from.z + int(int64_t(actor.to.z - actor.from.z) * tick / duration)};
     target.vy = -MapHeight(&target) - 130; // Same height advanceScene gives the pedestrian.
     if (actor.ped) {
         const auto& p = actor.ped->position;
@@ -791,6 +800,10 @@ static bool runMissionTick() {
             break;
         case 87:
             if (!eventFinished()) return false;
+            break;
+        case 111:
+            // The PS1 selects what the scene camera follows: 0 is the mission's object, 1-3 the actors.
+            vm.sceneFollowsEvent = a[0] == 0;
             break;
         case 88:
             saveCondition(playerCondition(), car);

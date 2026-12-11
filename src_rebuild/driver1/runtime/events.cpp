@@ -33,7 +33,7 @@ struct Route {
 static_assert(offsetof(Route, points) == 4 && sizeof(XYPAIR) == 8);
 // Both the monorail and streetcar meshes are built along local X.
 constexpr int railModelYaw = -1024;
-enum class Service { other, missionTrain, shuttle };
+enum class Service { missionTrain, shuttle };
 struct Train {
     Driver1::MonorailPath path;
     double travel{};
@@ -44,14 +44,13 @@ struct Train {
 
 struct Vehicle {
     Route route{};
-    int count{}, from{}, to{1}, heading{}, modelIndex{-1};
-    double along{};
+    int count{}, heading{}, modelIndex{-1};
     VECTOR_NOPAD position{};
     RigidRenderPose previous{}, frame{};
 
     std::optional<Train> train;
 
-    bool load(const char* file, Service service = Service::other) {
+    bool load(const char* file, Service service) {
         *this = Vehicle{};
         char path[64];
         snprintf(path, sizeof(path), "D1PACK1\\EVENTS\\%s.BIN", file);
@@ -59,15 +58,13 @@ struct Vehicle {
         const int length = LoadfileSeg(path, reinterpret_cast<char*>(&route), 0, sizeof(route));
         if (length < 20 || (length - 4) % 8 || route.speed <= 0) return false;
         count = (length - 4) / 8;
-        if (service != Service::other) {
-            train.emplace();
-            if (!train->path.build(route.points, count)) {
-                count = 0;
-                train.reset();
-                return false;
-            }
-            train->shuttle = service == Service::shuttle;
+        train.emplace();
+        if (!train->path.build(route.points, count)) {
+            count = 0;
+            train.reset();
+            return false;
         }
+        train->shuttle = service == Service::shuttle;
         position = {route.points[0].x, route.height, route.points[0].y};
         heading = ratan2(route.points[1].x - position.vx, route.points[1].y - position.vz);
         rememberPose();
@@ -111,31 +108,11 @@ struct Vehicle {
     }
 
     void advance() {
-        if (train) {
-            train->travel += route.speed;
-            if (!train->shuttle)
-                train->travel = std::min(train->travel, train->path.length());
-            placeOnRails();
-            return;
-        }
-        if (!count || to < 0 || to >= count) return;
-        along += route.speed;
-        for (int i = 0; i < count; ++i) {
-            const auto a = route.points[from], b = route.points[to];
-            const int dx = b.x - a.x, dz = b.y - a.y;
-            const double length = std::hypot(double(dx), double(dz));
-            if (length > 0) heading = ratan2(dx, dz);
-            if (along < length) {
-                position.vx = a.x + int(along * dx / length);
-                position.vz = a.y + int(along * dz / length);
-                return;
-            }
-            position.vx = b.x;
-            position.vz = b.y;
-            along -= length;
-            from = to++;
-            if (to >= count) return;
-        }
+        if (!train) return;
+        train->travel += route.speed;
+        if (!train->shuttle)
+            train->travel = std::min(train->travel, train->path.length());
+        placeOnRails();
     }
 
     void prepareFrame(float fraction) {
@@ -160,17 +137,21 @@ struct Vehicle {
     }
 };
 // Objects on the PS1 event lists: Miami's bridge cars, blimp and airliner, the two Los Angeles
-// airliners and the speedboat of Case for a Key. PS1 0x31df4 moves them and 0x31844 adds the
-// boat's spray; only the flags they use are kept.
+// airliners, the speedboat of Case for a Key and the helicopter of Cosy to the Chopper. PS1
+// 0x31df4 moves them and 0x31844 draws them and adds the boat's spray; only the flags they use
+// are kept.
 struct CityEvent {
     enum : unsigned {
         bankDamping = 0x1, fixedHeading = 0x2, missionHeld = 0x8, restartAtEnd = 0x10, steered = 0x40,
-        spray = 0x200, reverseAtEnd = 0x1000, descend = 0x2000, climb = 0x4000,
+        rotor = 0x100, spray = 0x200, reverseAtEnd = 0x1000, descend = 0x2000, climb = 0x4000,
+        missionTracked = 0x40000,
     };
     // An end delay of 0x7D00 holds the object until its mission starts it.
     static constexpr int heldDelay = 0x7d00;
     static constexpr int startDelay = 100, slowRadius = 6000, slowSpeed = 160, arrivalRadius = 1500;
     static constexpr int landedY = 300, ceilingY = -40000;
+    // The helicopter's rotor disc, above the cabin roof, and the height that completes its mission.
+    static constexpr int rotorY = -850, departedY = -6000, rotorStep = 600;
     struct Record {
         char model[12];
         uint32_t flags;
@@ -179,11 +160,12 @@ struct CityEvent {
     static_assert(sizeof(Record) == 32);
     Record record{};
     XYPAIR points[Driver1::MonorailPath::capacity]{};
-    int modelIndex{-1}, target{}, speed{}, delay{}, bank{};
+    int modelIndex{-1}, rotorIndex{-1}, target{}, speed{}, delay{}, bank{};
     bool waiting{}, reverse{}, finished{};
     VECTOR_NOPAD position{};
     short angle[3]{}; // X, Y and Z rotation; Y is the heading back along the path
     RigidRenderPose previous{}, frame{};
+    int rotorAngle{}, rotorFrame{};
 
     RigidRenderPose pose() const { return {position, angle[1] + 1024, angle[0], angle[2]}; }
 
@@ -215,12 +197,19 @@ struct CityEvent {
                 const int error = 2048 - ((angle[1] - ratan2(dx, dz) + 2048) & 4095);
                 bank = bank > error ? std::max(bank - 32, error) : std::min(bank + 32, error);
                 heading += bank >> (flags & bankDamping ? 6 : 4);
-                angle[0] = bank >> 2;
+                // The helicopter rolls through the whole turn.
+                angle[0] = flags & rotor ? bank : bank >> 2;
             }
-            // PS1 0x89B64: the hull's sway, indexed by its X and height.
-            static constexpr unsigned char sway[32] = {0, 2, 4, 5, 6, 5, 4, 2, 0, 2, 6, 8, 12, 7, 5, 4,
-                                                       2, 1, 4, 0, 3, 6, 9, 12, 17, 20, 15, 10, 8, 6, 4, 2};
-            angle[2] = sway[((position.vx + position.vy) >> 8) & 31] - (speed >> 1);
+            if (flags & rotor) {
+                // The nose dips 8 units a tick towards twice the speed.
+                const int tilt = 2 * speed;
+                angle[2] = angle[2] > tilt ? std::max(angle[2] - 8, tilt) : std::min(angle[2] + 8, tilt);
+            } else {
+                // PS1 0x89B64: the hull's sway, indexed by its X and height.
+                static constexpr unsigned char sway[32] = {0, 2, 4, 5, 6, 5, 4, 2, 0, 2, 6, 8, 12, 7, 5, 4,
+                                                           2, 1, 4, 0, 3, 6, 9, 12, 17, 20, 15, 10, 8, 6, 4, 2};
+                angle[2] = sway[((position.vx + position.vy) >> 8) & 31] - (speed >> 1);
+            }
             if (!(flags & fixedHeading)) angle[1] = heading;
         } else {
             heading = ratan2(dx, dz) & 4095;
@@ -229,6 +218,8 @@ struct CityEvent {
         if (delay) --delay;
         else waiting = false;
         heading &= 4095;
+        // The helicopter gathers speed from its height: none until 1,000 above the pad.
+        if (flags & rotor) speed = std::max(0, -(position.vy + 1000)) >> 5;
         position.vx -= (speed * RSIN(heading)) >> 12;
         position.vz -= (speed * RCOS(heading)) >> 12;
         if (flags & spray && speed > 60) {
@@ -242,6 +233,10 @@ struct CityEvent {
         // The descent rate doubles outside the day variant.
         if (!delay && flags & descend) position.vy = std::min(position.vy + (gTimeOfDay == TIME_DAY ? 10 : 20), landedY);
         if (!delay && flags & climb) position.vy = std::max(position.vy - 40, ceilingY);
+        // The helicopter lifts off slowly, climbs fastest from 1,000 to 2,000 and slows above 4,000.
+        if (!delay && flags & rotor)
+            position.vy += position.vy < -4000 ? -20 : position.vy < -2000 ? -30 : position.vy < -1000 ? -40 : -10;
+        if (flags & rotor) rotorAngle += rotorStep;
         if (distance >= arrivalRadius) return;
         target += reverse ? -1 : 1;
         if (target >= 0 && target < record.count) return;
@@ -263,7 +258,13 @@ struct CityEvent {
     // A mission's start command (PS1 flag 0x8).
     void start() { delay = 0; }
 
-    void prepareFrame(float fraction) { frame = InterpolateRigidPose(previous, pose(), fraction); }
+    // PS1 flag 0x40000 completes the mission once the helicopter is 6,000 up.
+    bool complete() const { return record.flags & missionTracked ? position.vy < departedY : finished; }
+
+    void prepareFrame(float fraction) {
+        frame = InterpolateRigidPose(previous, pose(), fraction);
+        rotorFrame = rotorAngle - rotorStep + int(rotorStep * fraction);
+    }
 
     void draw() const {
         if (modelIndex < 0) return;
@@ -281,6 +282,25 @@ struct CityEvent {
         gte_SetRotMatrix(&eye);
         QuestTranslateScenery(centre);
         QuestDrawRigidMesh(mesh, GetMapSceneryColour());
+        if (record.flags & rotor) drawRotor(rotation);
+    }
+
+    // The ROTOR disc spins above the cabin roof. PS1 keeps the hub upright over the origin and
+    // picks a random angle each frame; here the mast tilts with the hull and the disc turns steadily.
+    void drawRotor(const MATRIX& hull) const {
+        MODEL* disc = rotorIndex >= 0 ? modelpointers[rotorIndex] : nullptr;
+        if (!disc || !disc->num_vertices) return;
+        MATRIX hullCopy = hull, spin = identity, rotation, eye;
+        SVECTOR mast{0, rotorY, 0};
+        VECTOR offset;
+        ApplyMatrix(&hullCopy, &mast, &offset);
+        RotMatrixY(rotorFrame & 4095, &spin);
+        MulMatrix0(&hullCopy, &spin, &rotation);
+        MulMatrix0(&inv_camera_matrix, &rotation, &eye);
+        gte_SetRotMatrix(&eye);
+        const VECTOR_NOPAD hub{frame.position.vx + offset.vx, frame.position.vy + offset.vy, frame.position.vz + offset.vz};
+        QuestTranslateScenery(hub);
+        QuestDrawRigidMesh(disc, GetMapSceneryColour());
     }
 };
 
@@ -311,48 +331,51 @@ std::vector<CityEvent> loadCityEvents(const char* city) {
     }
     return events;
 }
-// Case for a Key's speedboat, from the route of US descriptor 0x7A034: flags 0x248, the hull
-// turned back along the path (0x800) and held until the mission starts it.
-std::optional<CityEvent> loadSpeedboat() {
+// A mission's object from the route of its US descriptor, turned back along the path (0x800)
+// and held until the mission starts it: Case for a Key's speedboat (0x7A034, flags 0x248) and
+// Cosy to the Chopper's helicopter (0x7A070, flags 0x40548; 0x400 only skips culling).
+std::optional<CityEvent> loadMissionEvent(const char* model, unsigned flags) {
     Route route{};
-    char path[] = "D1PACK1\\EVENTS\\SPEEDBOAT.BIN";
+    char path[64];
+    snprintf(path, sizeof(path), "D1PACK1\\EVENTS\\%s.BIN", model);
     if (!FileExists(path)) return std::nullopt;
     const int length = LoadfileSeg(path, reinterpret_cast<char*>(&route), 0, sizeof(route));
     if (length < 20 || (length - 4) % 8 || route.speed <= 0) return std::nullopt;
-    CityEvent boat;
-    boat.record = {"SPEEDBOAT", CityEvent::spray | CityEvent::steered | CityEvent::missionHeld, route.speed, route.height,
-                   {0, 2048, 0}, CityEvent::heldDelay, int16_t((length - 4) / 8), 0};
-    std::copy_n(route.points, boat.record.count, boat.points);
-    std::copy_n(boat.record.angle, 3, boat.angle);
+    CityEvent event;
+    event.record = {"", flags, route.speed, route.height, {0, 2048, 0}, CityEvent::heldDelay, int16_t((length - 4) / 8), 0};
+    snprintf(event.record.model, sizeof(event.record.model), "%s", model);
+    std::copy_n(route.points, event.record.count, event.points);
+    std::copy_n(event.record.angle, 3, event.angle);
     // The mission script loads before the city; stepEvent finds the model once it is resident.
-    boat.restart();
-    return boat;
+    event.restart();
+    return event;
 }
 Vehicle scripted, metro[6];
-std::optional<CityEvent> speedboat;
-bool speedboatStarted;
+std::optional<CityEvent> missionEvent;
+bool missionEventStarted;
 std::vector<CityEvent> cityEvents;
 constexpr int hydeStreetPickup = Driver1Story::base + 23;
 std::optional<int> roofY;
 constexpr int movingPointRadius = 1887436800;
 const char* modelName;
-int altitude, marker;
+int marker;
 bool moving;
 } // namespace
 
 namespace Driver1Story {
 void resetEvent(int number) {
-    modelName = number == base + 47 ? "SPEEDBOAT" : number == base + 12 ? "MONORAIL1"
-              : number == base + 19 ? "HELICOPTER" : number == base + 23 ? "TRAM2" : nullptr;
+    modelName = number == base + 12 ? "MONORAIL1" : number == base + 23 ? "TRAM2" : nullptr;
     marker = -1;
-    altitude = 0;
     moving = number == base + 23;
     scripted = Vehicle{};
-    speedboat.reset();
-    speedboatStarted = false;
+    missionEvent.reset();
+    missionEventStarted = false;
     roofY.reset();
-    if (number == base + 47) speedboat = loadSpeedboat();
-    else if (modelName) scripted.load(modelName, number == base + 12 || number == hydeStreetPickup ? Service::missionTrain : Service::other);
+    using E = CityEvent;
+    if (number == base + 47) missionEvent = loadMissionEvent("SPEEDBOAT", E::spray | E::steered | E::missionHeld);
+    else if (number == base + 19)
+        missionEvent = loadMissionEvent("HELICOPTER", E::missionTracked | E::rotor | E::steered | E::missionHeld);
+    else if (modelName) scripted.load(modelName, Service::missionTrain);
 }
 
 void activateEventMarker(int slot) {
@@ -361,10 +384,10 @@ void activateEventMarker(int slot) {
 }
 
 bool eventTargetPosition(const MS_TARGET* target, VECTOR& position) {
-    if (!mission(gCurrentMissionNumber) || (!scripted.count && !speedboat) || marker < 0 ||
+    if (!mission(gCurrentMissionNumber) || (!scripted.count && !missionEvent) || marker < 0 ||
         target != &MissionTargets[marker] || target->type != Target_Point || target->s.point.radius != movingPointRadius)
         return false;
-    const auto& centre = speedboat ? speedboat->frame.position : scripted.frame.position;
+    const auto& centre = missionEvent ? missionEvent->frame.position : scripted.frame.position;
     position = {centre.vx, centre.vy + roofY.value_or(0), centre.vz};
     return true;
 }
@@ -377,27 +400,35 @@ void captureEventStep() {
 
 void prepareEventFrame(float fraction) {
     scripted.prepareFrame(fraction);
-    if (speedboat) speedboat->prepareFrame(fraction);
+    if (missionEvent) missionEvent->prepareFrame(fraction);
 }
 
 bool eventFinished() {
-    if (speedboat) {
-        if (speedboat->finished) marker = -1;
-        return speedboat->finished;
+    if (missionEvent) {
+        const bool complete = missionEvent->complete();
+        if (complete) marker = -1;
+        return complete;
     }
-    if (!scripted.count) return true;
-    const bool arrived = scripted.train ? scripted.train->travel >= scripted.train->path.length()
-                                        : scripted.to >= scripted.count;
-    const bool ready = gCurrentMissionNumber == base + 19 ? altitude >= 6000 : arrived;
-    if (ready) marker = -1;
-    return ready;
+    if (!scripted.train) return true;
+    const bool arrived = scripted.train->travel >= scripted.train->path.length();
+    if (arrived) marker = -1;
+    return arrived;
+}
+
+bool eventPosition(VECTOR& position) {
+    if (!missionEvent) return false;
+    const auto& centre = missionEvent->frame.position;
+    position = {centre.vx, centre.vy, centre.vz};
+    return true;
 }
 
 void stepEvent() {
-    if (!scripted.count && !speedboat) return;
-    if (speedboat && speedboat->modelIndex < 0) speedboat->modelIndex = FindModelIdxWithName(speedboat->record.model);
-    if (!speedboat && scripted.modelIndex < 0) scripted.modelIndex = FindModelIdxWithName(modelName);
-    const int modelIndex = speedboat ? speedboat->modelIndex : scripted.modelIndex;
+    if (!scripted.count && !missionEvent) return;
+    if (missionEvent && missionEvent->modelIndex < 0) missionEvent->modelIndex = FindModelIdxWithName(missionEvent->record.model);
+    if (missionEvent && missionEvent->record.flags & CityEvent::rotor && missionEvent->rotorIndex < 0)
+        missionEvent->rotorIndex = FindModelIdxWithName("ROTOR");
+    if (!missionEvent && scripted.modelIndex < 0) scripted.modelIndex = FindModelIdxWithName(modelName);
+    const int modelIndex = missionEvent ? missionEvent->modelIndex : scripted.modelIndex;
     if (!roofY && modelIndex >= 0) {
         MODEL* mesh = modelpointers[modelIndex];
         if (mesh && mesh != &dummyModel && mesh->instance_number >= 0)
@@ -408,17 +439,15 @@ void stepEvent() {
                 [](const SVECTOR& a, const SVECTOR& b) { return a.vy < b.vy; })->vy;
         }
     }
-    if (speedboat) {
-        // The boat waits at its mooring until the mission starts it.
-        if (moving && !speedboatStarted) {
-            speedboat->start();
-            speedboatStarted = true;
+    if (missionEvent) {
+        // The boat and the helicopter wait until the mission starts them.
+        if (moving && !missionEventStarted) {
+            missionEvent->start();
+            missionEventStarted = true;
         }
-        speedboat->step();
+        missionEvent->step();
     } else if (moving) {
         scripted.advance();
-        if (gCurrentMissionNumber == base + 19 && altitude < 12000) altitude += 20;
-        if (altitude) scripted.position.vy = scripted.route.height - altitude;
     }
     if (marker >= 0) {
         // A point command replaces the moving blip with the drop-off location.
@@ -427,7 +456,7 @@ void stepEvent() {
             marker = -1;
             return;
         }
-        const auto& centre = speedboat ? speedboat->position : scripted.position;
+        const auto& centre = missionEvent ? missionEvent->position : scripted.position;
         t.s.point.posX = centre.vx;
         t.s.point.posZ = centre.vz;
     }
@@ -435,7 +464,7 @@ void stepEvent() {
 
 void drawEvent() {
     scripted.draw();
-    if (speedboat) speedboat->draw();
+    if (missionEvent) missionEvent->draw();
     if (MainPlayer.playerCarId >= 0) drawCargo(car_data[MainPlayer.playerCarId]);
 }
 } // namespace Driver1Story

@@ -92,5 +92,7 @@ void prepareEventFrame(float fraction);
 void startEvent();
 bool eventFinished();
 bool eventTargetPosition(const MS_TARGET* target, VECTOR& position);
+// The mission's helicopter or boat, for a scene camera that follows it.
+bool eventPosition(VECTOR& position);
 void drawEvent();
 } // namespace Driver1Story

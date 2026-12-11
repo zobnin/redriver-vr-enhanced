@@ -1,4 +1,5 @@
 #include "driver2.h"
+#include <math.h>
 #include "camera.h"
 #include "driver1/runtime/chassis.h"
 #include "convert.h"
@@ -603,7 +604,13 @@ int PointAtTarget(VECTOR *pPosition, VECTOR *pTarget, SVECTOR *pAngleVec)
 	delta.vy = pTarget->vy - pPosition->vy;
 	delta.vz = pTarget->vz - pPosition->vz;
 
+#ifdef REDRIVER2_ENHANCED
+	// [A] A target beyond 46,341 units, such as a departing Driver 1 helicopter, overflowed the square.
+	const long long square = (long long)delta.vx * delta.vx + (long long)delta.vz * delta.vz;
+	int d = square <= 0x7fffffff ? SquareRoot0((int)square) : (int)sqrt((double)square);
+#else
 	int d = SquareRoot0(delta.vx * delta.vx + delta.vz * delta.vz);
+#endif
 
 	pAngleVec->vx = 1024 - ratan2(d, delta.vy) & 0xfff;
 	pAngleVec->vy = -ratan2(delta.vx, delta.vz) & 0xfff;
