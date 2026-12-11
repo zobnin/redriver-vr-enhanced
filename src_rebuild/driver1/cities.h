@@ -17,13 +17,6 @@ inline constexpr int chassisRow(int body) { return body >= 8 ? body - 8 : body +
 // The port keeps police in resident slot 3 and the two civilian bodies in slots 2 and 1.
 inline constexpr int missionResidentSlot(int ps1Slot) { return ps1Slot == 0 ? 0 : 4 - ps1Slot; }
 inline constexpr int civilianSlot(int ps1Model) { return missionResidentSlot(ps1Model == 3 ? 3 : 2); }
-// The retail Brooklyn Bridge median uses three unnamed resident models.
-inline constexpr bool isBridgeMedian(int city, int model) {
-    return city == CITY_NEWYORK && (model == 646 || model == 647 || model == 665);
-}
-inline constexpr bool isTrackFence(int city, int model) {
-    return city == CITY_TRAIN && model == 84;
-}
 struct City {
     const char *name, *file, *discFile;
     int x, z, heading;

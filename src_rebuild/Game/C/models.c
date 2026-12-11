@@ -153,10 +153,6 @@ void ProcessMDSLump(char *lump_file, int lump_size)
 			
 			model = (MODEL*)mdsfile;
 			modelpointers[i] = model;
-#ifdef REDRIVER2_ENHANCED
-			if (Driver1::isBridgeMedian(GameLevel, i) || Driver1::isTrackFence(GameLevel, i))
-				Driver1::restoreSingleCollisionBox(*model, size);
-#endif
 
 			ProcessModel(i);
 		}

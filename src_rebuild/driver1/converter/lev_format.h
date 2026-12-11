@@ -365,49 +365,6 @@ inline void ClampBoxHeights(std::vector<char>& model)
 	}
 }
 
-// Kerbs, steps and stands of Driver 1 carry long thin wall boxes (cut to a top of kMinBoxTop by ClampBoxHeights) along the kerb
-// stone: the car stops at the kerb instead of driving up on the pavement ("invisible walls" on pavements). Found with the map
-// editor box report: a low model (<= 250 high) with a box that is long (>= 1000), thin (<= 800) and stands at the clamp height.
-// Barriers (BARRIER*) keep their boxes. Returns the number of boxes removed.
-inline int RemoveKerbWallBoxes(std::vector<char>& model, const std::string& name)
-{
-	const int kMaxModelHeight = 250, kMinBoxTop = 395, kMinLong = 1000, kMaxShort = 800;
-
-	if (model.size() < sizeof(MODEL) || name.compare(0, 7, "BARRIER") == 0)
-		return 0;
-
-	const MODEL& h = *(const MODEL*)model.data();
-	if (h.collision_block <= 0 || h.collision_block + 4 > (int)model.size() || h.vertices <= 0 || h.num_vertices == 0 || h.vertices + h.num_vertices * 8 > (int)model.size())
-		return 0;
-
-	int* count = (int*)&model[h.collision_block];
-	const int16_t* v = (const int16_t*)&model[h.vertices];
-	int modelTop = 0;
-	for (int i = 0; i < h.num_vertices; i++)
-		modelTop = v[i * 4 + 1] < modelTop ? v[i * 4 + 1] : modelTop;
-
-	if (-modelTop > kMaxModelHeight || *count <= 0 || h.collision_block + 4 + *count * (int)sizeof(COLLISION_PACKET) > (int)model.size())
-		return 0;
-
-	COLLISION_PACKET* p = (COLLISION_PACKET*)&model[h.collision_block + 4];
-	int kept = 0;
-	for (int i = 0; i < *count; i++)
-	{
-		const int top = -(p[i].ypos - p[i].ysize / 2);
-		const int longSide = p[i].xsize > p[i].zsize ? p[i].xsize : p[i].zsize;
-		const int shortSide = p[i].xsize > p[i].zsize ? p[i].zsize : p[i].xsize;
-
-		if (!(p[i].flags & Driver1::roadBarrierFlag) && top >= kMinBoxTop && longSide >= kMinLong && shortSide <= kMaxShort)
-			continue;
-
-		p[kept++] = p[i];
-	}
-
-	const int removed = *count - kept;
-	*count = kept;
-	return removed;
-}
-
 // roofs on D1 buildings are off: the ground fill (FillGroundGaps) closes the holes instead
 constexpr bool kRoofCaps = false;
 

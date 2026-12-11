@@ -647,15 +647,12 @@ bool ConvertModels(ConvertContext& c)
     for (int i = 0; i < d1Count; ++i)
         if (city.names[i] == "BOX_TASTIC" || city.names[i] == "CRATE_TASTIC")
             c.crateTypes.push_back(i);
-	int roofs = 0, kerbBoxes = 0, modelIndex = 0;
+	int roofs = 0;
 	for (std::vector<char>& model : city.models)
 	{
 		ClearRuntimeFlags(model);
 		MarkRoadBarriers(model, c.terrain.model(model.data(), int(model.size())));
 		ClampBoxHeights(model);
-		if (!Driver1::isBridgeMedian(c.cityId, modelIndex))
-			kerbBoxes += RemoveKerbWallBoxes(model, modelIndex < (int)city.names.size() ? city.names[modelIndex] : std::string());
-		modelIndex++;
 
 		if (model.size() >= sizeof(MODEL))
 		{
@@ -664,7 +661,7 @@ bool ConvertModels(ConvertContext& c)
 		}
 	}
 
-	Log(c.log, "models: %d resident buildings got a roof, %d kerb wall boxes removed", roofs, kerbBoxes);
+	Log(c.log, "models: %d resident buildings got a roof", roofs);
 
 	// models 0..3 are the sky dome: the D2 renderer needs its vertex layout (30 vertices, 20 quads), D1's SKY01..04 differ.
 	// The sky quads only use the vertex indices, their textures come from the sky files (LoadSky), so the page is cleared.

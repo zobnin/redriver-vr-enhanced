@@ -1386,7 +1386,7 @@ bool D1Dlc_ConvertMap(const LevFile& d1, LevWriter& out, std::string& log, const
 	std::vector<AreaDataStr> areas = si.areas;
 	const OUT_CITYLUMP_INFO& li = d1.GetLumpInfo();
 	int maxModelSectors = 0;
-	int roofs = 0, kerbBoxes = 0;
+	int roofs = 0;
 
 	for (AreaDataStr& area : areas)
 	{
@@ -1426,7 +1426,6 @@ bool D1Dlc_ConvertMap(const LevFile& d1, LevWriter& out, std::string& log, const
 				LowerGrassModel(model.data(), size);
 				MarkRoadBarriers(model, terrain.model(model.data(), size));
 				ClampBoxHeights(model);
-				kerbBoxes += RemoveKerbWallBoxes(model, std::string());	// spooled models carry no name here
 				roofs += kRoofCaps ? AddRoofCap(model) : 0;
 				Put<int>(block, (int)model.size());
 				Put(block, model.data(), model.size());
@@ -1449,7 +1448,7 @@ bool D1Dlc_ConvertMap(const LevFile& d1, LevWriter& out, std::string& log, const
 		maxModelSectors = std::max(maxModelSectors, (int)area.model_size);
 	}
 
-	Log(log, "map: %d spooled buildings got a roof, %d kerb wall boxes removed", roofs, kerbBoxes);
+	Log(log, "map: %d spooled buildings got a roof", roofs);
 
 	std::vector<char> regionInfo;
 	std::vector<uint16_t> regionOffsets(regions.size(), kEmptyOffset);

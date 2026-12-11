@@ -13,17 +13,6 @@ std::vector<std::vector<char>> collisionModels;
 int collisionCity = -1;
 } // namespace
 
-void Driver1::restoreSingleCollisionBox(MODEL& model, int size) {
-    // Earlier imports set the count to zero but left the single clamped box in
-    // its original slot. Restore it before the model is used.
-    if (model.collision_block < int(sizeof(MODEL)) || size < model.collision_block ||
-        size - model.collision_block < int(sizeof(int) + sizeof(COLLISION_PACKET))) return;
-    auto* count = reinterpret_cast<int*>(reinterpret_cast<char*>(&model) + model.collision_block);
-    const auto* box = reinterpret_cast<const COLLISION_PACKET*>(count + 1);
-    if (*count == 0 && box->type == COLLISION_BOX && box->xsize > 0 && box->ysize > 0 && box->zsize > 0)
-        *count = 1;
-}
-
 void Driver1::clearSceneryCollision() {
     collisionCity = -1;
     collisionModels.clear();
