@@ -19,11 +19,25 @@
 #include "targets.h"
 #ifdef REDRIVER2_ENHANCED
 #include "driver1/runtime/story.h"
+#include "driver1/runtime/surface.h"
 #include "event.h"
 #endif
 #include "system.h"
 
 int gDisplayPosition = 0;
+
+// A point target stands on the surface the car drives on. Driver 1 cars use the original
+// height grid, which reaches the low ground beneath Fort Point that the converted road
+// planes cover at street level.
+static int PointTargetY(VECTOR* tv)
+{
+#ifdef REDRIVER2_ENHANCED
+	int normal[3], height;
+	if (IsDriver1City(GameLevel) && Driver1::groundContact(tv->vx, tv->vz, normal, height))
+		return -height;
+#endif
+	return -MapHeight(tv);
+}
 
 // [D] [T]
 void DrawTimer(MR_TIMER* timer)
@@ -300,7 +314,7 @@ void DrawWorldTarget(MS_TARGET *target)
 			if (target->s.point.height != 0)
 				tv.vy = target->s.point.posY;
 			else 
-				tv.vy = -MapHeight(&tv);
+				tv.vy = PointTargetY(&tv);
 			
 			break;
 		}
@@ -467,7 +481,7 @@ void DrawMultiplayerTarget(MS_TARGET *target)
 			if (target->s.point.height != 0)
 				tv.vy = target->s.point.posY;
 			else 
-				tv.vy = -MapHeight(&tv);
+				tv.vy = PointTargetY(&tv);
 
 			break;
 		}
