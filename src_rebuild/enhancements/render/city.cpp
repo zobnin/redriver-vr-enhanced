@@ -60,6 +60,9 @@ struct RoadPlane {
     int center = INT_MAX;
     int riseX{}, riseZ{}; // Height change from the centre to a positive grid edge.
 };
+// Where a Driver 1 ground face crosses a grid line: a stretch of the line in
+// local coordinates and the face height at both of its ends.
+struct EdgeSpan { int from, to, yFrom, yTo; };
 using RainFace = std::array<SVECTOR, 3>;
 struct MapModel {
     std::vector<RainFace> rainFaces;
@@ -70,6 +73,10 @@ struct MapModel {
     int detailed = -1, alternate = -1, balconyMesh = -1;
     int groundModel = -1; // Complete pavement mesh, including the original painted markings.
     RoadPlane road;
+    // Driver 1 level surfaces past each local side (+X, -Z, -X, +Z); a side in
+    // closedSides has upright, steep or distant geometry and keeps its overhang.
+    std::array<std::vector<EdgeSpan>, 4> overhang;
+    unsigned closedSides{};
     std::vector<SVECTOR> joints;
 };
 struct Placement {
@@ -246,12 +253,10 @@ struct RoadBed {
     RoadPlane plane;
 };
 
-// Driver 1 tiles reach 15 to 45 units past each grid line, and their floor
-// slabs also carry a ceiling. Only the first face needs to lie on the grid.
-RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (&ids)[4], bool driver1) {
+RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (&ids)[4]) {
     const int hx = std::abs(int(vertices[ids[0]].vx)), hz = std::abs(int(vertices[ids[0]].vz));
-    const int half = roadStep() / 2, reach = driver1 ? 48 : 32;
-    if (std::abs(hx - half) > reach || std::abs(hz - half) > reach) return {};
+    const int half = roadStep() / 2;
+    if (std::abs(hx - half) > 32 || std::abs(hz - half) > 32) return {};
     int y[4]{};
     unsigned corners = 0;
     for (int id : ids) {
@@ -263,7 +268,7 @@ RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (
     }
     if (corners != 15 || y[0] + y[3] != y[1] + y[2]) return {};
     const int dx = y[1] - y[0], dz = y[2] - y[0];
-    if ((dx && dz) || (driver1 && (dx || dz))) return {};
+    if (dx && dz) return {};
     const int center = (y[0] + y[3]) / 2;
     // The straight Driver 2 grades rise 128 or 256 units per tile. The disc
     // extends both ends slightly past those heights as well as past the grid.
@@ -275,9 +280,84 @@ RoadBed measureRoadBed(const SVECTOR* vertices, int count, const unsigned char (
         const auto& v = vertices[i];
         if (std::abs(int(v.vx)) > hx || std::abs(int(v.vz)) > hz) return {};
         const float bedY = center + dx * v.vx / (2.f * hx) + dz * v.vz / (2.f * hz);
-        if (!driver1 && std::abs(v.vy - bedY) > 8) return {};
+        if (std::abs(v.vy - bedY) > 8) return {};
     }
     return {hx, hz, halfRise - delta / 2, {center, dx ? halfRise : 0, dz ? halfRise : 0}};
+}
+
+// Driver 1 lays its ground on a 1500-unit grid, but each face that meets a
+// grid line reaches 5 to 45 units past it. Pavement strips and grass verges
+// cover only part of their square, and car park slabs also carry a ceiling,
+// so every face records where it crosses each side. A vertex farther away than an int8 offset can
+// move it, an upright face wholly past the line or a face that climbs across
+// it leaves that side as the disc made it.
+constexpr int maxOverhang = 64;
+int sideAcross(const SVECTOR& v, int side) {
+    return side == 0 ? v.vx : side == 1 ? -v.vz : side == 2 ? -v.vx : v.vz;
+}
+int sideAlong(const SVECTOR& v, int side) { return side & 1 ? v.vx : v.vz; }
+
+void addOverhang(MapModel& model, const SVECTOR* const* face, int count) {
+    const int half = roadStep() / 2;
+    const auto& a = *face[0];
+    const auto& b = *face[1];
+    const auto& c = *face[2];
+    const double ux = b.vx - a.vx, uz = b.vz - a.vz, vx = c.vx - a.vx, vz = c.vz - a.vz;
+    const double det = ux * vz - uz * vx;
+    // An upright face has no XZ footprint. Otherwise its height over the
+    // footprint is y = a.vy + gx * (x - a.vx) + gz * (z - a.vz).
+    const bool upright = std::abs(det) < 1024;
+    const double uy = b.vy - a.vy, vy = c.vy - a.vy;
+    const double gx = upright ? 0 : (uy * vz - uz * vy) / det, gz = upright ? 0 : (ux * vy - uy * vx) / det;
+    for (int side = 0; side < 4; ++side) {
+        int outer = INT_MIN, inner = INT_MAX;
+        for (int k = 0; k < count; ++k) {
+            outer = std::max(outer, sideAcross(*face[k], side));
+            inner = std::min(inner, sideAcross(*face[k], side));
+        }
+        if (outer <= half) continue;
+        // A kerb that runs across the line only shortens; one along it would move onto the line.
+        const double climb = side == 0 ? gx : side == 1 ? -gz : side == 2 ? -gx : gz;
+        if (outer > half + maxOverhang || (upright && inner > half) || std::abs(climb) * (outer - half) > 2) {
+            model.closedSides |= 1u << side;
+            continue;
+        }
+        if (upright) continue;
+        // The stretch of the line under the face: vertices past it and edge crossings.
+        int from = INT_MAX, to = INT_MIN;
+        for (int k = 0; k < count; ++k) {
+            const auto& p = *face[k];
+            const auto& q = *face[(k + 1) % count];
+            const int ap = sideAcross(p, side) - half, aq = sideAcross(q, side) - half;
+            int at[2], n = 0;
+            if (ap >= 0) at[n++] = sideAlong(p, side);
+            if ((ap < 0) != (aq < 0))
+                at[n++] = int(std::lround(sideAlong(p, side) + double(ap) / (ap - aq) * (sideAlong(q, side) - sideAlong(p, side))));
+            for (int j = 0; j < n; ++j) {
+                from = std::min(from, at[j]);
+                to = std::max(to, at[j]);
+            }
+        }
+        if (to <= from) continue;
+        auto height = [&](int along) {
+            const double x = side & 1 ? along : (side == 0 ? half : -half);
+            const double z = side & 1 ? (side == 1 ? -half : half) : along;
+            return int(std::lround(a.vy + gx * (x - a.vx) + gz * (z - a.vz)));
+        };
+        model.overhang[side].push_back({from, to, height(from), height(to)});
+    }
+}
+
+// Moves a vertex past a grid line back onto it; the shader applies the offset
+// only on the sides whose neighbour continues the same surface.
+void setGridOffset(CityVertex& v) {
+    const int half = roadStep() / 2;
+    auto offset = [half](int c) {
+        const int d = c > half ? half - c : c < -half ? -half - c : 0;
+        return int8_t(std::clamp(d, -maxOverhang, maxOverhang));
+    };
+    v.roadEdgeX = offset(v.x);
+    v.roadEdgeZ = offset(v.z);
 }
 
 void buildModel(int type, const ModelTable& models, const PageTable& pages, std::vector<CityVertex>& output) {
@@ -395,10 +475,13 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
                 ground = false;
                 continue;
             }
+            const SVECTOR* corners[] = {&vertices[ids[0]], &vertices[ids[1]], &vertices[ids[2]], &vertices[ids[3]]};
+            addOverhang(result, corners, 4);
             for (int corner : {0, 1, 3, 1, 2, 3}) {
                 const auto& v = vertices[ids[corner]];
                 output.push_back({v.vx, v.vy, v.vz, face[8], face[9], cityUntextured, face[10],
                                   uint8_t(cityRoadPaint | cityRoadOverlay)});
+                setGridOffset(output.back());
             }
             continue;
         }
@@ -412,10 +495,9 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
         unsigned char ids[4] = {data->v0, data->v1, data->v2, (kind & 1) ? data->v3 : data->v2};
         if (*std::max_element(ids, ids + 4) >= geometry->num_vertices)
             continue;
-        // Driver 1 grass and floor slabs overlap their neighbours like its roads.
-        if (i == 0 && ground && (kind & 1) &&
-            (IsDriver1City(GameLevel) || ((mesh->shape_flags & SHAPE_FLAG_ROAD) && !grass))) {
-            bed = measureRoadBed(vertices, geometry->num_vertices, ids, IsDriver1City(GameLevel));
+        if (i == 0 && ground && (kind & 1) && !IsDriver1City(GameLevel) &&
+            (mesh->shape_flags & SHAPE_FLAG_ROAD) && !grass) {
+            bed = measureRoadBed(vertices, geometry->num_vertices, ids);
             result.road = bed.plane;
         }
         // Keep only upright, rectangular facade panels tall enough to hide a car.
@@ -538,6 +620,11 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
         const int* corners = i == 0 && (kind & 1) && shade == cityRoad && hasRoadOverlay &&
                              useLowerRoadDiagonal(vertices, ids) ? lower : original;
         const int count = kind & 1 ? 6 : 3;
+        const bool gridGround = ground && IsDriver1City(GameLevel);
+        if (gridGround) {
+            const SVECTOR* face[] = {&vertices[ids[0]], &vertices[ids[1]], &vertices[ids[2]], &vertices[ids[3]]};
+            addOverhang(result, face, kind & 1 ? 4 : 3);
+        }
         for (int n = 0; n < count; n++) {
             int j = corners[n];
             auto v = batch.tree ? QuestTreeVertex(vertices[ids[j]], i, j) : vertices[ids[j]];
@@ -550,6 +637,8 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
                 corner.roadEdgeX = std::lround(x * (roadStep()/2 - bed.spanX));
                 corner.roadEdgeZ = std::lround(z * (roadStep()/2 - bed.spanZ));
                 corner.roadEdgeY = std::lround((bed.plane.riseX ? x : z) * bed.trimY);
+            } else if (gridGround) {
+                setGridOffset(output.back());
             }
         }
     }
@@ -1087,7 +1176,114 @@ int localRoadEdges(const CELL_OBJECT& object) {
     return local && modelsInfo[modelsInfo[object.type].groundModel].road.riseX ? local | 16 : local;
 }
 
+// A Driver 1 ground placement square to the grid. Pavement in front of some
+// buildings sits 500 units off it but still repeats every 1500 units.
+bool gridPlacement(const Placement& item) {
+    const auto& o = item.object;
+    const int model = modelsInfo[o.type].groundModel;
+    return item.bridge < 0 && model >= 0 && !(o.yang & 15);
+}
+
+bool offGrid(const CELL_OBJECT& o) { return o.pos.vx % roadStep() || o.pos.vz % roadStep(); }
+
+// World side (+X, -Z, -X, +Z) of a local side, and the world coordinate along
+// it of a point on that side, rotated as the city shader places the mesh.
+int worldSide(const CELL_OBJECT& o, int side, int along = 0, int* worldAlong = nullptr) {
+    const int half = roadStep() / 2;
+    const auto& m = matrixtable[o.yang & 63].m;
+    auto rotate = [&](int lx, int lz, int& x, int& z) {
+        x = FIXED(m[0][0] * lx + m[0][2] * lz);
+        z = FIXED(m[2][0] * lx + m[2][2] * lz);
+    };
+    int x, z;
+    rotate(side == 0 ? half : side == 2 ? -half : 0, side == 1 ? -half : side == 3 ? half : 0, x, z);
+    const int result = x > 0 ? 0 : z < 0 ? 1 : x < 0 ? 2 : 3;
+    if (worldAlong) {
+        rotate(side & 1 ? along : 0, side & 1 ? 0 : along, x, z);
+        *worldAlong = result & 1 ? x : z;
+    }
+    return result;
+}
+
+constexpr int cityGroundBehind = 32; // Placement detail bit read by the city shader.
+using SideKey = std::array<int, 3>; // Cell X, Z and world side.
+
+std::vector<EdgeSpan> worldSpans(const CELL_OBJECT& o, int side) {
+    std::vector<EdgeSpan> spans;
+    for (const auto& s : modelsInfo[modelsInfo[o.type].groundModel].overhang[side]) {
+        int from, to;
+        worldSide(o, side, s.from, &from);
+        worldSide(o, side, s.to, &to);
+        if (from <= to) spans.push_back({from, to, o.pos.vy + s.yFrom, o.pos.vy + s.yTo});
+        else spans.push_back({to, from, o.pos.vy + s.yTo, o.pos.vy + s.yFrom});
+    }
+    return spans;
+}
+
+int spanHeight(const EdgeSpan& s, int along) {
+    return s.to == s.from ? s.yFrom : s.yFrom + (s.yTo - s.yFrom) * (along - s.from) / (s.to - s.from);
+}
+
+// The neighbour continues every surface past the line at the same height.
+bool overhangCovered(const std::vector<EdgeSpan>& own, const std::vector<EdgeSpan>& other) {
+    constexpr int heightTolerance = 2, gapTolerance = 12;
+    for (const auto& s : own) {
+        std::vector<std::pair<int, int>> parts;
+        for (const auto& n : other) {
+            const int lo = std::max(s.from, n.from), hi = std::min(s.to, n.to);
+            if (hi > lo && std::abs(spanHeight(s, lo) - spanHeight(n, lo)) <= heightTolerance &&
+                std::abs(spanHeight(s, hi) - spanHeight(n, hi)) <= heightTolerance)
+                parts.emplace_back(lo, hi);
+        }
+        std::sort(parts.begin(), parts.end());
+        int reached = s.from;
+        for (const auto& [lo, hi] : parts) {
+            if (lo > reached + gapTolerance) break;
+            reached = std::max(reached, hi);
+        }
+        if (reached < s.to - gapTolerance) return false;
+    }
+    return true;
+}
+
+void indexGridOverhangs() {
+    std::map<SideKey, std::vector<EdgeSpan>> lines;
+    for (const auto& chunk : chunks)
+        for (const auto& item : chunk.objects) {
+            if (!gridPlacement(item)) continue;
+            const auto& o = item.object;
+            for (int side = 0; side < 4; ++side) {
+                auto spans = worldSpans(o, side);
+                if (spans.empty()) continue;
+                auto& line = lines[{o.pos.vx, o.pos.vz, worldSide(o, side)}];
+                line.insert(line.end(), spans.begin(), spans.end());
+            }
+        }
+    constexpr int dx[] = {1, 0, -1, 0}, dz[] = {0, -1, 0, 1};
+    const int step = roadStep();
+    for (auto& chunk : chunks)
+        for (auto& item : chunk.objects) {
+            item.roadEdges = 0;
+            if (!gridPlacement(item)) continue;
+            const auto& o = item.object;
+            const auto& model = modelsInfo[modelsInfo[o.type].groundModel];
+            for (int side = 0; side < 4; ++side) {
+                if (model.overhang[side].empty() || (model.closedSides & (1u << side))) continue;
+                const int d = worldSide(o, side);
+                const auto it = lines.find({o.pos.vx + step * dx[d], o.pos.vz + step * dz[d], (d + 2) & 3});
+                if (it != lines.end() && overhangCovered(worldSpans(o, side), it->second))
+                    item.roadEdges |= 1 << side;
+            }
+            // Off-grid pavement lies flush on the grid's own pavement strips; draw it behind them.
+            if (offGrid(o)) item.roadEdges |= cityGroundBehind;
+        }
+}
+
 void indexRoadEdges() {
+    if (IsDriver1City(GameLevel)) {
+        indexGridOverhangs();
+        return;
+    }
     for (const auto& chunk : chunks)
         for (const auto& item : chunk.objects) {
             RoadKey key;

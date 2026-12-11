@@ -223,7 +223,8 @@ void main() {
     }
     // Match TileNxN's separate depth priorities for the road bed and its paint.
     // Applying the scale to depth alone preserves coverage at shared edges.
-    float bias = (int(shade) & 64) != 0 ? 0.991 : n==37 ? 1.005 : n==33 ? 0.995 : 1.0;
+    // Driver 1 pavement off the tile grid yields to the grid's coplanar strips.
+    float bias = (int(shade) & 64) != 0 ? 0.991 : n==37 ? 1.005 : n==33 ? ((edges & 32) != 0 ? 0.997 : 0.995) : 1.0;
     vec2 xy = eye.xy*projection.xy + eye.z*projection.zw;
     gl_Position = vec4(xy, sceneDepth.x*eye.z-sceneDepth.y/bias, eye.z);
 #endif
