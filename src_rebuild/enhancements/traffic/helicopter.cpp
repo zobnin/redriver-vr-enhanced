@@ -22,7 +22,18 @@
 #include "world_quad.h"
 
 namespace {
-constexpr float tau = 6.283185307f, unit = 256.f;
+constexpr float tau = 6.283185307f;
+// World units per metre and per Driver 2 unit. Driver 1 cities use 375 units a metre.
+float unit = 256.f, scale = 1.f;
+// The civilian pass uses a Driver 1 city's own helicopter when its pack has one. Frisco's
+// points along +X; the turning rotor sits on the mast behind its cabin roof. Los Angeles'
+// model is untextured, so the city atlas omits it and the Driver 2 helicopter flies there.
+struct Airframe {
+    int model = -1;                       // A city model, or -1 for the imported Driver 2 helicopter.
+    float yaw = 0;                        // Added to the heading.
+    float rotorBack = 120, rotorUp = 470; // The mast, in the model's units.
+};
+Airframe civilianFrame;
 struct Pose {
     float x, y, z, yaw;
 };
@@ -48,13 +59,13 @@ Position socket(const Pose &p, float side, float down, float forward) {
     return {p.x + side * c + forward * s, p.y + down, p.z - side * s + forward * c};
 }
 HelicopterBeam projectLamp(const Pose &p, const Gimbal &g) {
-    const auto from = socket(p, 0, 15, 105);
+    const auto from = socket(p, 0, 15 * scale, 105 * scale);
     const float drop = std::max(unit, g.surfaceY - from[1]);
-    return {from, socket(p, g.side * drop, 15 + drop, 105 + g.forward * drop), 0.f};
+    return {from, socket(p, g.side * drop, 15 * scale + drop, 105 * scale + g.forward * drop), 0.f};
 }
 void stepGimbal(const Position &player) {
     const auto &p = patrol.current;
-    const auto from = socket(p, 0, 15, 105);
+    const auto from = socket(p, 0, 15 * scale, 105 * scale);
     const float c = std::cos(p.yaw), s = std::sin(p.yaw);
     const float dx = player[0] - from[0], dz = player[2] - from[2];
     const float surfaceY = player[1] + .45f * unit;
@@ -118,7 +129,7 @@ void stepCivilian(const std::array<float, 3> &target) {
                   target[2] - dz * 310 * unit - dx * offset, yaw};
         pose.y = std::min(pose.y, QuestAircraftClearanceY(pose.x, pose.z));
         launch(civilian, pose);
-        const float speed = 230.f + 85.f * randomUnit();
+        const float speed = (230.f + 85.f * randomUnit()) * scale;
         civilian.vx = dx * speed;
         civilian.vz = dz * speed;
     }
@@ -140,8 +151,8 @@ void stepPatrol(const std::array<float, 3> &target, bool wanted) {
                   orbit + tau / 2};
         pose.y = std::min(pose.y, QuestAircraftClearanceY(pose.x, pose.z));
         launch(patrol, pose);
-        patrol.vx = -dx * 310;
-        patrol.vz = -dz * 310;
+        patrol.vx = -dx * 310 * scale;
+        patrol.vz = -dz * 310 * scale;
     }
     const auto &p = patrol.current;
     if (wanted) {
@@ -149,13 +160,13 @@ void stepPatrol(const std::array<float, 3> &target, bool wanted) {
         orbit = std::fmod(orbit + .009f, tau);
         const float dx = target[0] + 20 * unit * std::sin(orbit) - p.x;
         const float dz = target[2] + 20 * unit * std::cos(orbit) - p.z;
-        const float gain = std::min(.065f, 620.f / std::max(1.f, std::hypot(dx, dz)));
+        const float gain = std::min(.065f, 620.f * scale / std::max(1.f, std::hypot(dx, dz)));
         patrol.vx += .13f * (dx * gain - patrol.vx);
         patrol.vz += .13f * (dz * gain - patrol.vz);
     } else {
         ++departTicks;
-        patrol.vx += .07f * (std::sin(p.yaw) * 395.f - patrol.vx);
-        patrol.vz += .07f * (std::cos(p.yaw) * 395.f - patrol.vz);
+        patrol.vx += .07f * (std::sin(p.yaw) * 395.f * scale - patrol.vx);
+        patrol.vz += .07f * (std::cos(p.yaw) * 395.f * scale - patrol.vz);
     }
     const float above = (wanted ? 31.f + 1.2f * std::sin(orbit * 2) : 66.f) * unit;
     fly(patrol, target[1] - above);
@@ -200,7 +211,14 @@ void drawLens(const Position &position, const TEXTURE_DETAILS &texture, float ra
 }
 } // namespace
 
+bool QuestUseHelicopterModel(int model, bool imported) {
+    civilianFrame = model >= 0 ? Airframe{model, -tau / 4, 110, 790} : Airframe{};
+    return civilianFrame.model >= 0 || imported;
+}
+
 void QuestResetHelicopters(uint32_t seed) {
+    scale = QuestTrafficScale();
+    unit = 256.f * scale;
     civilian = patrol = {};
     randomState = seed ^ 0x426c6175u;
     nextPass = int((9.f + 18.f * randomUnit()) * driveGameHz);
@@ -265,9 +283,16 @@ void QuestPlaceHelicopters(CityMesh *traffic) {
         const Pose &p = air->render;
         // A negative placement angle selects continuous yaw in the city vertex shader.
         auto yaw = [](float a) { return -1.f - std::fmod(std::fmod(a, tau) + tau, tau); };
-        traffic[air == &patrol ? trafficPatrol : trafficHelicopter].visible.push_back({p.x, p.y, p.z, yaw(p.yaw)});
+        const bool native = air == &civilian && civilianFrame.model >= 0;
+        if (native)
+            QuestPlaceCityModel(civilianFrame.model, {p.x, p.y, p.z, yaw(p.yaw + civilianFrame.yaw)});
+        else
+            traffic[air == &patrol ? trafficPatrol : trafficHelicopter].visible.push_back({p.x, p.y, p.z, yaw(p.yaw)});
+        if (!traffic[trafficRotor].count)
+            continue;
+        const float back = native ? civilianFrame.rotorBack : 120 * scale, up = native ? civilianFrame.rotorUp : 470 * scale;
         traffic[trafficRotor].visible.push_back(
-            {p.x - 120 * std::sin(p.yaw), p.y - 470, p.z - 120 * std::cos(p.yaw), yaw(air->rotor)});
+            {p.x - back * std::sin(p.yaw), p.y - up, p.z - back * std::cos(p.yaw), yaw(air->rotor)});
     }
     if (patrol.flying) {
         for (int side : {-1, 1}) {
@@ -275,13 +300,13 @@ void QuestPlaceHelicopters(CityMesh *traffic) {
             const float pulse =
                 std::clamp(1.f - std::min(std::abs(phase - 3.f), std::abs(phase - 9.f)) / 2.8f, 0.f, 1.f);
             const float power = .14f + .86f * pulse;
-            const auto lamp = socket(patrol.render, side * 158.f, -42.f, 22.f);
-            drawLens(lamp, light_texture, 35.f + 45.f * pulse, int((side < 0 ? 250 : 22) * power),
+            const auto lamp = socket(patrol.render, side * 158.f * scale, -42.f * scale, 22.f * scale);
+            drawLens(lamp, light_texture, (35.f + 45.f * pulse) * scale, int((side < 0 ? 250 : 22) * power),
                      int((side < 0 ? 18 : 63) * power), int((side < 0 ? 9 : 255) * power));
         }
     }
     if (QuestHelicopterSearchlight()) {
         const int white = int(155 * beam.strength);
-        drawLens(beam.origin, flare_texture, 55.f, white, white, white);
+        drawLens(beam.origin, flare_texture, 55.f * scale, white, white, white);
     }
 }

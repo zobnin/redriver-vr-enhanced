@@ -1468,6 +1468,13 @@ void QuestInitCity() {
     if (EnhancementEnabled(Enhancement::streetScenery)) indexStreetWires(sections, vertices);
     std::array<bool, waterModel + 1> placed{};
     MarkCityEventModels(placed.data(), num_models_in_pack);
+    // Driver 1 boats and aircraft also sail and fly as ambient traffic. They are vehicles, not buildings.
+    if (IsDriver1City(GameLevel))
+        for (const char* name : questNativeTrafficModels)
+            if (const int type = FindModelIdxWithName(name); type >= 0) {
+                placed[type] = true;
+                modelsInfo[type].facade = false;
+            }
     for (int cz = 0; cz < chunksDown; cz++)
         for (int cx = 0; cx < chunksAcross; cx++) {
             const int width = chunkSide * MAP_CELL_SIZE;
@@ -1774,6 +1781,10 @@ bool QuestBuildingShadowReceiver(const CELL_OBJECT& object) {
 }
 
 bool QuestCityModel(int type) { return unsigned(type) < MAX_MODEL_SLOTS && meshes[type].count; }
+
+void QuestPlaceCityModel(int type, const CityInstance& placement) {
+    if (QuestCityModel(type)) meshes[type].visible.push_back(placement);
+}
 
 bool QuestCarHasSunShadow(int id) {
     return shadowMapActive && QuestCarInShadowMap(id);

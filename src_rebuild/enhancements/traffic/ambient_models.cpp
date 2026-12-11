@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -6,6 +7,7 @@
 #include "ambient_models.h"
 #include "packed_texture_page.h"
 #include "C/draw.h"
+#include "C/mission.h"
 #include "C/system.h"
 
 extern char g_cdImageBinaryFileName[];
@@ -283,10 +285,12 @@ Asset patrolLivery(const Asset &body) {
     return patrol;
 }
 
-void appendRotor(const Material &side, int page, std::vector<CityVertex> &vertices, CityMesh &rotor) {
+short scaled(int v, float scale) { return short(std::clamp(std::lround(v * scale), -32767l, 32767l)); }
+
+void appendRotor(const Material &side, int page, float scale, std::vector<CityVertex> &vertices, CityMesh &rotor) {
     rotor.first = vertices.size();
     auto vertex = [&](int x, int y, int z) {
-        vertices.push_back({short(x), short(y), short(z), uint8_t(side.x+side.width/2),
+        vertices.push_back({scaled(x, scale), scaled(y, scale), scaled(z, scale), uint8_t(side.x+side.width/2),
                             uint8_t(side.y+side.height*7/8), uint8_t(page), uint8_t(side.palette), cityAmbient});
     };
     // Two tapered blades, visible from above and below. Origin is the mast socket in DrawRotor.
@@ -309,6 +313,8 @@ void appendRotor(const Material &side, int page, std::vector<CityVertex> &vertic
 void QuestAppendTrafficModels(std::vector<CityVertex> &vertices, std::array<const char *, 128> &pages,
                               int firstFreePage, CityMesh *traffic) {
     static Asset assets[trafficRotor];
+    // The Driver 2 airframes keep their real size in the larger Driver 1 units.
+    const float scale = QuestTrafficScale();
     for (int i = 0; i < trafficRotor; ++i) {
         auto &asset = assets[i];
         if (asset.triangles.empty()) {
@@ -327,10 +333,15 @@ void QuestAppendTrafficModels(std::vector<CityVertex> &vertices, std::array<cons
         mesh.first = vertices.size();
         for (auto v : asset.triangles) {
             v.page = mapped[v.page];
+            v.x = scaled(v.x, scale);
+            v.y = scaled(v.y, scale);
+            v.z = scaled(v.z, scale);
             vertices.push_back(v);
         }
         mesh.count = int(vertices.size()) - mesh.first;
         if (i == trafficHelicopter && asset.pages.count(asset.side.page))
-            appendRotor(asset.side, mapped[asset.side.page], vertices, traffic[trafficRotor]);
+            appendRotor(asset.side, mapped[asset.side.page], scale, vertices, traffic[trafficRotor]);
     }
 }
+
+float QuestTrafficScale() { return CityUnitsPerMetre(GameLevel) / 256.f; }
