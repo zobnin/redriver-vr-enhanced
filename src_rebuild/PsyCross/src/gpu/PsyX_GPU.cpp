@@ -1298,14 +1298,20 @@ static int ProcessGouraudPoly(P_TAG* polyTag)
 		MakeTexcoordTriangle(firstVertex, &poly->u0, &poly->u1, &poly->u2, poly->tpage, poly->clut, GET_TPAGE_DITHER(activeDrawEnv.tpage) || activeDrawEnv.dtd);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r2);
 
+		int length = 9;
 		if (polyTag->code == questCarPaintCode)
 		{
-			// Brightness 0..2 is reserved for the PSX texture multiplier.
-			firstVertex[0].bright = 3 + poly->p1;
-			firstVertex[1].bright = 3 + poly->p2;
-			firstVertex[2].bright = 3 + (poly->pad2 & 255);
+			// Brightness 0..2 is reserved for the PSX texture multiplier; 3 marks car paint.
+			const QuestCarPaintTri* paint = reinterpret_cast<const QuestCarPaintTri*>(polyTag);
 			for (int i = 0; i < 3; ++i)
+			{
+				firstVertex[i].bright = 3;
 				firstVertex[i]._p0 = poly->pad2 >> 8;
+				firstVertex[i].nx = paint->normal[i][0];
+				firstVertex[i].ny = paint->normal[i][1];
+				firstVertex[i].nz = paint->normal[i][2];
+			}
+			length = questCarPaintLength;
 		}
 
 		g_vertexIndex += 3;
@@ -1313,7 +1319,7 @@ static int ProcessGouraudPoly(P_TAG* polyTag)
 #if defined(DEBUG_POLY_COUNT)
 		polygon_count++;
 #endif
-		return 9;
+		return length;
 	}
 	case 0x8:
 	{

@@ -23,6 +23,7 @@
 #include <math.h>
 #include <vector>
 #include <algorithm>
+#include <array>
 #include "sky.h"
 #include "world_quad.h"
 #include "driver_seat.h"
@@ -30,13 +31,191 @@
 #include "actor_appearance.h"
 #include "street_events.h"
 #include "scenery.h"
+#include "car_normals.h"
 
 struct QuestPaintLighting
 {
-	const SVECTOR* normals;
-	float halfVector[MAX_DENTING_VERTS][3];
+	const signed char (*normals)[4];	// eye-space normal of each shading slot, times 127
+	const u_short* colours;				// PSX lighting of each slot, as stored by ComputeCarLightingLevels
 	float fade;
 };
+
+// Body triangles address their corners' shading slots with 10 bits each.
+#define CAR_SLOT(indices, corner) (((indices) >> (10 * (corner))) & 1023)
+static_assert(CarNormals::maxSlots <= 1024, "slot indices have 10 bits");
+
+namespace {
+// Shading slots of a resident body: crease-aware corner normals when they could be
+// generated, otherwise the disc's own normals.
+struct BodyNormals {
+	CarNormals::Mesh mesh;
+	std::vector<SVECTOR> normals;
+	int vertexCount = 0;
+	bool generated = false;
+	unsigned generation = 0;
+};
+BodyNormals bodyNormals[2][MAX_CAR_RESIDENT_MODELS]; // [detail][model]
+unsigned bodyNormalsGeneration;
+
+// The normals of each car's current, possibly dented, vertices.
+struct CarBodyNormals {
+	const BodyNormals* body = nullptr;
+	unsigned generation = 0;
+	uint32_t hash = 0;
+	SVECTOR normals[CarNormals::maxSlots];
+};
+CarBodyNormals carBodyNormals[MAX_CARS];
+u_short carSlotColour[MAX_CARS][CarNormals::maxSlots];
+
+SVECTOR ToSvector(const CarNormals::Vec& n)
+{
+	return {short(lroundf(n.x * ONE)), short(lroundf(n.y * ONE)), short(lroundf(n.z * ONE)), 0};
+}
+
+std::vector<CarNormals::Vec> Positions(const SVECTOR* vertices, int count)
+{
+	std::vector<CarNormals::Vec> out(count);
+	for (int i = 0; i < count; ++i)
+		out[i] = {float(vertices[i].vx), float(vertices[i].vy), float(vertices[i].vz)};
+	return out;
+}
+
+// Gives the body triangles of a freshly built mesh their shading slots.
+void BuildBodyNormals(int index, int detail, MODEL* model, CAR_MODEL& car)
+{
+	BodyNormals& body = bodyNormals[detail ? 1 : 0][index];
+	body = BodyNormals();
+	body.generation = ++bodyNormalsGeneration;
+	body.vertexCount = model->num_vertices;
+
+	const int originalCount = model->point_normals ? model->num_point_normals : 0;
+	const SVECTOR* original = originalCount ? GET_MODEL_DATA(SVECTOR, model, point_normals) : nullptr;
+	const SVECTOR* vertices = GET_MODEL_DATA(SVECTOR, model, vertices);
+	const std::vector<CarNormals::Vec> positions = Positions(vertices, model->num_vertices);
+
+	// A quad was split into (v0 v1 v2) and (v0 v2 v3), both with its original index.
+	CarNormals::Mesh& mesh = body.mesh;
+	std::vector<int> triangleFace(car.numGT3);
+	std::vector<std::array<uint8_t, 3>> triangleCorners(car.numGT3);
+	bool usable = model->num_vertices <= MAX_DENTING_VERTS;
+	for (int i = 0; usable && i < car.numGT3; ++i)
+	{
+		const u_int a = car.pGT3[i].vindices;
+		const int v0 = a & 255, v1 = a >> 8 & 255, v2 = a >> 16 & 255;
+		usable = v0 < model->num_vertices && v1 < model->num_vertices && v2 < model->num_vertices;
+		triangleFace[i] = int(mesh.faces.size());
+		triangleCorners[i] = {0, 1, 2};
+		if (i + 1 < car.numGT3 && car.pGT3[i + 1].originalindex == car.pGT3[i].originalindex)
+		{
+			const u_int b = car.pGT3[i + 1].vindices;
+			const int v3 = b >> 16 & 255;
+			if ((b & 255) == v0 && (b >> 8 & 255) == v2 && v3 < model->num_vertices &&
+				v3 != v0 && v3 != v1 && v3 != v2 && v0 != v1 && v1 != v2 && v0 != v2)
+			{
+				mesh.faces.push_back({{uint8_t(v0), uint8_t(v1), uint8_t(v2), uint8_t(v3)}, 4});
+				triangleFace[i + 1] = triangleFace[i];
+				triangleCorners[i + 1] = {0, 2, 3};
+				++i;
+				continue;
+			}
+		}
+		mesh.faces.push_back({{uint8_t(v0), uint8_t(v1), uint8_t(v2), 0}, 3});
+	}
+
+	if (usable && !mesh.faces.empty())
+	{
+		// Follow the disc's normals. Like the physics, they place a body vertex v at -v,
+		// so outward there points towards the middle of the vertex list.
+		float towardsOriginal = 0.f, outwards = 0.f;
+		CarNormals::Vec middle{};
+		for (const auto& p : positions)
+			middle = {middle.x + p.x / positions.size(), middle.y + p.y / positions.size(), middle.z + p.z / positions.size()};
+		for (int i = 0; i < car.numGT3; ++i)
+		{
+			const auto& face = mesh.faces[triangleFace[i]];
+			const CarNormals::Vec n = CarNormals::faceNormal(mesh, face, positions.data());
+			const float l = sqrtf(n.x*n.x + n.y*n.y + n.z*n.z);
+			if (l <= 0.f) continue;
+			for (int k = 0; k < 3; ++k)
+			{
+				const int normal = car.pGT3[i].nindices >> (8 * k) & 255;
+				if (normal < originalCount)
+					towardsOriginal += (n.x*original[normal].vx + n.y*original[normal].vy + n.z*original[normal].vz) / (l * ONE);
+				const auto& p = positions[face.v[triangleCorners[i][k]]];
+				outwards += (n.x*(p.x - middle.x) + n.y*(p.y - middle.y) + n.z*(p.z - middle.z)) / l;
+			}
+		}
+		mesh.winding = (fabsf(towardsOriginal) > 1.f ? towardsOriginal : -outwards) < 0.f ? -1.f : 1.f;
+
+		// Sharper models need a wider crease to fit their slots.
+		for (float crease = CarNormals::creaseDegrees; crease <= 120.f && !body.generated; crease += 15.f)
+			body.generated = CarNormals::build(mesh, positions.data(), crease);
+	}
+
+	if (body.generated)
+	{
+		std::vector<CarNormals::Vec> normals(mesh.slots());
+		CarNormals::evaluate(mesh, positions.data(), normals.data());
+		for (const auto& n : normals)
+			body.normals.push_back(ToSvector(n));
+		for (int i = 0; i < car.numGT3; ++i)
+		{
+			int indices = 0;
+			for (int k = 0; k < 3; ++k)
+				indices |= mesh.cornerSlot[triangleFace[i] * 4 + triangleCorners[i][k]] << (10 * k);
+			car.pGT3[i].nindices = indices;
+		}
+		return;
+	}
+
+	// Keep the disc's shading, renumbered for 10-bit slots.
+	body.mesh = CarNormals::Mesh();
+	body.normals.assign(original, original + originalCount);
+	if (body.normals.empty())
+		body.normals.push_back({0, -ONE, 0, 0});
+	for (int i = 0; i < car.numGT3; ++i)
+	{
+		int indices = 0;
+		for (int k = 0; k < 3; ++k)
+		{
+			const int normal = car.pGT3[i].nindices >> (8 * k) & 255;
+			indices |= (normal < int(body.normals.size()) ? normal : 0) << (10 * k);
+		}
+		car.pGT3[i].nindices = indices;
+	}
+}
+
+// The shading normals of a body with the given vertices, in model space (ONE long).
+// changed is set when they differ from the car's previous call.
+const SVECTOR* CurrentBodyNormals(int model, int detail, int carId, const SVECTOR* vertices, int& count, bool* changed = nullptr)
+{
+	const BodyNormals& body = bodyNormals[detail ? 1 : 0][model];
+	count = int(body.normals.size());
+	if (!body.generated || !vertices || unsigned(carId) >= MAX_CARS)
+		return body.normals.data();
+
+	uint32_t hash = 2166136261u;
+	for (int i = 0; i < body.vertexCount; ++i)
+		for (short c : {vertices[i].vx, vertices[i].vy, vertices[i].vz})
+			hash = (hash ^ uint16_t(c)) * 16777619u;
+
+	CarBodyNormals& cache = carBodyNormals[carId];
+	if (cache.body == &body && cache.generation == body.generation && cache.hash == hash)
+		return cache.normals;
+
+	const std::vector<CarNormals::Vec> positions = Positions(vertices, body.vertexCount);
+	std::vector<CarNormals::Vec> normals(count);
+	CarNormals::evaluate(body.mesh, positions.data(), normals.data());
+	for (int i = 0; i < count; ++i)
+		cache.normals[i] = ToSvector(normals[i]);
+	cache.body = &body;
+	cache.generation = body.generation;
+	cache.hash = hash;
+	if (changed)
+		*changed = true;
+	return cache.normals;
+}
+} // namespace
 #endif
 
 struct plotCarGlobals
@@ -345,21 +524,40 @@ void plotCarPolyFT3(int numTris, CAR_POLY *src, SVECTOR *vlist, plotCarGlobals *
 }
 
 #ifdef REDRIVER2_ENHANCED
+typedef QuestCarPaintTri CarBodyPrim;
+
 static void SetQuestPaint(POLY_GT3* prim, const CAR_POLY& face, const QuestPaintLighting* paint)
 {
-	if (!paint) return;
-	auto alignment = [&](unsigned shift) -> u_char {
-		if (!paint->normals) return 0; // No direct sunlight. Local lamps still reflect in the paint.
-		const SVECTOR& n = paint->normals[(face.nindices >> shift) & 255];
-		const float* h = paint->halfVector[(face.vindices >> shift) & 255];
-		return lroundf(252.f * fmaxf(0.f, fminf(1.f, (n.vx*h[0] + n.vy*h[1] + n.vz*h[2]) / ONE)));
-	};
 	setcode(prim, questCarPaintCode);
-	prim->p1 = alignment(0);
-	prim->p2 = alignment(8);
-	prim->pad2 = alignment(16) | (lroundf(127.f * paint->fade) << 8);
+	setlen(prim, questCarPaintLength);
+	prim->p1 = prim->p2 = 0;
+	prim->pad2 = lroundf(127.f * paint->fade) << 8;
+	auto* tri = reinterpret_cast<QuestCarPaintTri*>(prim);
+	for (int corner = 0; corner < 3; ++corner)
+		memcpy(tri->normal[corner], paint->normals[CAR_SLOT(face.nindices, corner)], 4);
 }
+#else
+typedef POLY_GT3 CarBodyPrim;
 #endif
+
+// The lighting of a body triangle's corners.
+static void SetCarCornerColours(POLY_GT3* prim, u_int indices, const SVECTOR* nlist, const plotCarGlobals* pg)
+{
+	u_int r0, r1, r2;
+#ifdef REDRIVER2_ENHANCED
+	const u_short* colours = pg->paint->colours;
+	r0 = colours[CAR_SLOT(indices, 0)];
+	r1 = colours[CAR_SLOT(indices, 1)];
+	r2 = colours[CAR_SLOT(indices, 2)];
+#else
+	r0 = (u_int)(ushort)nlist[indices & 0xff].pad;
+	r1 = (u_int)(ushort)nlist[indices >> 8 & 0xff].pad;
+	r2 = (u_int)(ushort)nlist[indices >> 16 & 0xff].pad;
+#endif
+	*(u_int*)&prim->r0 = (r0 & 0xff) << 0x10 | r0;
+	*(u_int*)&prim->r1 = (r1 & 0xff) << 0x10 | r1;
+	*(u_int*)&prim->r2 = (r2 & 0xff) << 0x10 | r2;
+}
 
 // [D] [T]
 void plotCarPolyGT3(int numTris, CAR_POLY *src, SVECTOR *vlist, SVECTOR *nlist, plotCarGlobals *pg, int palette)
@@ -371,7 +569,6 @@ void plotCarPolyGT3(int numTris, CAR_POLY *src, SVECTOR *vlist, SVECTOR *nlist, 
 	SVECTOR *v0;
 	u_int indices;
 	POLY_GT3 *prim;
-	u_int r0,r1,r2;
 	int ofse;
 
 	prim = (POLY_GT3 *)pg->primptr;
@@ -400,15 +597,7 @@ void plotCarPolyGT3(int numTris, CAR_POLY *src, SVECTOR *vlist, SVECTOR *nlist, 
 
 		if (Z > -1 && otz > 0)
 		{
-			indices = src->nindices;
-
-			r0 = (u_int)(ushort)nlist[indices & 0xff].pad;
-			r1 = (u_int)(ushort)nlist[indices >> 8 & 0xff].pad;
-			r2 = (u_int)(ushort)nlist[indices >> 16 & 0xff].pad;
-
-			*(u_int*)&prim->r0 = (r0 & 0xff) << 0x10 | r0;
-			*(u_int*)&prim->r1 = (r1 & 0xff) << 0x10 | r1;
-			*(u_int*)&prim->r2 = (r2 & 0xff) << 0x10 | r2;
+			SetCarCornerColours(prim, src->nindices, nlist, pg);
 
 			ofse = pg->damageLevel[src->originalindex];
 
@@ -424,7 +613,7 @@ void plotCarPolyGT3(int numTris, CAR_POLY *src, SVECTOR *vlist, SVECTOR *nlist, 
 #endif
 			addPrim(pg->ot + (otz >> 1), prim);
 
-			prim++;
+			prim = (POLY_GT3*)((CarBodyPrim*)prim + 1);
 		}
 
 		src++;
@@ -445,7 +634,6 @@ void plotCarPolyGT3Lit(int numTris, CAR_POLY* src, SVECTOR* vlist, SVECTOR* nlis
 	SVECTOR* v0;
 	u_int indices;
 	POLY_GT3* prim;
-	u_int r0, r1, r2;
 	int ofse;
 
 	prim = (POLY_GT3*)pg->primptr;
@@ -474,15 +662,7 @@ void plotCarPolyGT3Lit(int numTris, CAR_POLY* src, SVECTOR* vlist, SVECTOR* nlis
 
 		if (Z > -1 && otz > 0)
 		{
-			indices = src->nindices;
-
-			r0 = (u_int)(ushort)nlist[indices & 0xff].pad;
-			r1 = (u_int)(ushort)nlist[indices >> 8 & 0xff].pad;
-			r2 = (u_int)(ushort)nlist[indices >> 16 & 0xff].pad;
-
-			*(u_int*)&prim->r0 = (r0 & 0xff) << 0x10 | r0;
-			*(u_int*)&prim->r1 = (r1 & 0xff) << 0x10 | r1;
-			*(u_int*)&prim->r2 = (r2 & 0xff) << 0x10 | r2;
+			SetCarCornerColours(prim, src->nindices, nlist, pg);
 
 			ofse = pg->damageLevel[src->originalindex];
 
@@ -514,7 +694,7 @@ void plotCarPolyGT3Lit(int numTris, CAR_POLY* src, SVECTOR* vlist, SVECTOR* nlis
 #endif
 			addPrim(pg->ot + (otz >> 1), prim);
 
-			prim++;
+			prim = (POLY_GT3*)((CarBodyPrim*)prim + 1);
 		}
 
 		src++;
@@ -662,6 +842,18 @@ void ComputeCarLightingLevels(CAR_DATA* cp, char detail)
 	if ((M_BIT(gTimeOfDay) & (M_BIT(TIME_DAWN) | M_BIT(TIME_DUSK))) && (cp->id & 15) == (CameraCnt & 15))
 		doLight = 1;
 
+#ifdef REDRIVER2_ENHANCED
+	// The shading normals follow the dented vertices; relight when they change.
+	model = detail ? gCarCleanModelPtr[cp->ap.model] : gCarLowModelPtr[cp->ap.model];
+	bool bent = false;
+	if (!model || unsigned(cp->id) >= MAX_CARS)
+		return;
+	norms = (SVECTOR*)CurrentBodyNormals(cp->ap.model, detail, cp->id,
+		detail ? gTempCarVertDump[cp->id] : GET_MODEL_DATA(SVECTOR, model, vertices), num_norms, &bent);
+	if (bent)
+		doLight = 1;
+#endif
+
 	if (doLight)
 	{
 		setupLightingMatrices();
@@ -673,6 +865,22 @@ void ComputeCarLightingLevels(CAR_DATA* cp, char detail)
 		cp->ap.qw = cp->st.n.orientation[3];
 		cp->lowDetail = detail | lightning;
 
+#ifdef REDRIVER2_ENHANCED
+		u_short* colours = carSlotColour[cp->id];
+		for (count = 0; count < num_norms; count += 3)
+		{
+			const int remain = num_norms - count;
+			gte_ldv3(&norms[0], &norms[remain > 1 ? 1 : 0], &norms[remain > 2 ? 2 : 0]);
+			gte_ncct();
+			gte_strgb3(&c0, &c1, &c2);
+
+			colours[0] = *(u_short*)&c0;
+			if (remain > 1) colours[1] = *(u_short*)&c1;
+			if (remain > 2) colours[2] = *(u_short*)&c2;
+			norms += 3;
+			colours += 3;
+		}
+#else
 		model = detail ? gCarCleanModelPtr[cp->ap.model] : gCarLowModelPtr[cp->ap.model];
 		num_norms = model->num_point_normals;
 		norms = GET_MODEL_DATA(SVECTOR, model, point_normals);
@@ -691,6 +899,7 @@ void ComputeCarLightingLevels(CAR_DATA* cp, char detail)
 			norms += 3;
 			ppads += 3;
 		}
+#endif
 
 		restoreLightingMatrices();
 	}
@@ -1104,6 +1313,10 @@ void buildNewCarFromModel(int index, int detail, char* polySrc, MODEL* model, bo
 		car->numGT3 = 0;
 		car->numFT3 = 0;
 		car->numB3 = 0;
+#ifdef REDRIVER2_ENHANCED
+		bodyNormals[detail ? 1 : 0][index] = BodyNormals();
+		bodyNormals[detail ? 1 : 0][index].generation = ++bodyNormalsGeneration;
+#endif
 		return;
 	}
 
@@ -1268,6 +1481,7 @@ void buildNewCarFromModel(int index, int detail, char* polySrc, MODEL* model, bo
 		whichCP = newNumPolys;
 	}
 #ifdef REDRIVER2_ENHANCED
+    BuildBodyNormals(index, detail, model, *car);
     // Streamed special cars publish their clean pointer after both meshes are built.
     if (detail || lowDetailOnly)
         DriverSeat::prepare(index, *model, *car, GET_RELOC_MODEL_DATA(u_char, polySrcModel, poly_block));
@@ -1452,56 +1666,39 @@ void ProcessPalletLump(char *lump_ptr, int lump_size)
 }
 
 #ifdef REDRIVER2_ENHANCED
-static void DrawQuestCarPaint(CAR_MODEL* car, const CAR_DATA* cp, const SVECTOR& cog, int palette)
+// view is the body's model-to-eye rotation, as loaded into the GTE for its vertices.
+static void DrawQuestCarPaint(CAR_MODEL* car, const CAR_DATA* cp, const MATRIX& view, int detail, int palette)
 {
+	if (unsigned(cp->id) >= MAX_CARS)
+		return;
 	const float dx = camera_position.vx - cp->hd.where.t[0];
 	const float dy = -camera_position.vy - cp->hd.where.t[1];
 	const float dz = camera_position.vz - cp->hd.where.t[2];
 	const float distance = sqrtf(dx*dx + dy*dy + dz*dz);
-	const float fade = fminf(1.f, 3.f * (1.f - distance / CAR_LOD_SWITCH_DISTANCE));
-	if (fade <= 0.f)
+	// Gloss and sky reflections fade out before the distance the original switched to low detail.
+	const float fade = fmaxf(0.f, fminf(1.f, 3.f * (1.f - distance / CAR_LOD_SWITCH_DISTANCE)));
+
+	int count;
+	const SVECTOR* normals = CurrentBodyNormals(cp->ap.model, detail, cp->id, car->vlist, count);
+	static signed char eyeNormals[CarNormals::maxSlots][4];
+	for (int i = 0; i < count; ++i)
 	{
-		plotNewCarModel(car, palette);
-		return;
+		const SVECTOR& n = normals[i];
+		float e[3];
+		for (int axis = 0; axis < 3; ++axis)
+			e[axis] = float(view.m[axis][0]) * n.vx + float(view.m[axis][1]) * n.vy + float(view.m[axis][2]) * n.vz;
+		const float length = sqrtf(e[0]*e[0] + e[1]*e[1] + e[2]*e[2]);
+		// The normals point outwards for a body at -v (see BuildBodyNormals); view draws v.
+		const float scale = length > 0.f ? -127.f / length : 0.f;
+		for (int axis = 0; axis < 3; ++axis)
+			eyeNormals[i][axis] = (signed char)lroundf(e[axis] * scale);
+		eyeNormals[i][3] = 0;
 	}
 
 	QuestPaintLighting paint;
+	paint.normals = eyeNormals;
+	paint.colours = carSlotColour[cp->id];
 	paint.fade = GameLevel == CITY_GARAGE ? 0.f : fade;
-	if (!QuestSunStrength())
-	{
-		paint.normals = nullptr;
-		plotNewCarModel(car, palette, &paint);
-		return;
-	}
-
-	const SVECTOR& sun = QuestSunDirection();
-	const float sx = sun.vx, sy = -sun.vy, sz = sun.vz; // Physics uses Y up.
-	const float sunLength = sqrtf(sx*sx + sy*sy + sz*sz);
-	const auto& m = cp->hd.where.m;
-	float localEye[3], localSun[3];
-	for (int axis = 0; axis < 3; ++axis)
-	{
-		localEye[axis] = (m[0][axis]*dx + m[1][axis]*dy + m[2][axis]*dz) / ONE;
-		localSun[axis] = (m[0][axis]*sx + m[1][axis]*sy + m[2][axis]*sz) / (ONE * sunLength);
-	}
-
-	MODEL* model = gCarCleanModelPtr[cp->ap.model];
-	paint.normals = GET_MODEL_DATA(SVECTOR, model, point_normals);
-	const float scale = ActiveCheats.cheat13 ? .5f : 1.f;
-	for (int i = 0; i < model->num_vertices && i < MAX_DENTING_VERTS; ++i)
-	{
-		// drawCarMat negates the model axes in physics space.
-		const SVECTOR& v = car->vlist[i];
-		const float x = localEye[0] + scale*(cog.vx + v.vx);
-		const float y = localEye[1] + scale*(cog.vy + v.vy);
-		const float z = localEye[2] + scale*(cog.vz + v.vz);
-		const float d = fmaxf(.001f, sqrtf(x*x + y*y + z*z));
-		const float hx = x/d + localSun[0], hy = y/d + localSun[1], hz = z/d + localSun[2];
-		const float h = fmaxf(.001f, sqrtf(hx*hx + hy*hy + hz*hz));
-		paint.halfVector[i][0] = hx/h;
-		paint.halfVector[i][1] = hy/h;
-		paint.halfVector[i][2] = hz/h;
-	}
 	plotNewCarModel(car, palette, &paint);
 }
 #endif
@@ -1537,13 +1734,10 @@ void DrawCarObject(CAR_MODEL* car, MATRIX* matrix, VECTOR* pos, int palette, CAR
 	gte_SetTransVector(&modelLocation);
 
 #ifdef REDRIVER2_ENHANCED
-	if (detail)
-	{
-		DrawQuestCarPaint(car, cp, cog, palette);
-		return;
-	}
-#endif
+	DrawQuestCarPaint(car, cp, *matrix, detail, palette);
+#else
 	plotNewCarModel(car, palette);
+#endif
 }
 
 #ifdef REDRIVER2_ENHANCED
@@ -1558,7 +1752,7 @@ static void markBodyPackets(char* first, int id)
 
 void DrawCarBodyFromSeat(CAR_DATA& car, CAR_MODEL& mesh, bool full, MATRIX& matrix, const QuestEyePoint& origin)
 {
-    const size_t bytes = mesh.numB3*sizeof(POLY_F3) + mesh.numFT3*sizeof(POLY_FT3) + mesh.numGT3*sizeof(POLY_GT3);
+    const size_t bytes = mesh.numB3*sizeof(POLY_F3) + mesh.numFT3*sizeof(POLY_FT3) + mesh.numGT3*sizeof(CarBodyPrim);
     if (!bytes || current->primtab + PRIMTAB_SIZE - current->primptr < ptrdiff_t(bytes + 8800)) return;
     ComputeCarLightingLevels(&car, full);
     FindCarLightFade(&matrix);
@@ -1568,8 +1762,7 @@ void DrawCarBodyFromSeat(CAR_DATA& car, CAR_MODEL& mesh, bool full, MATRIX& matr
     gte_SetRotMatrix(&matrix);
     gte_SetTransVector(&pos);
     PGXP_SetTranslationFraction(origin.x-pos.vx, origin.y-pos.vy, origin.z-pos.vz);
-    if (full) DrawQuestCarPaint(&mesh, &car, CarModelOrigin(&car), car.ap.palette);
-    else plotNewCarModel(&mesh, car.ap.palette);
+    DrawQuestCarPaint(&mesh, &car, matrix, full, car.ap.palette);
     PGXP_SetTranslationFraction(0, 0, 0);
     markBodyPackets(first, car.id);
 }
@@ -1797,7 +1990,7 @@ void DrawCar(CAR_DATA* cp, int view)
 
 	// Budget for every face, including those which will subsequently be culled.
 	const CAR_MODEL& body = fullModel ? NewCarModel[model] : NewLowCarModel[model];
-	size_t meshBytes = body.numB3 * sizeof(POLY_F3) + body.numFT3 * sizeof(POLY_FT3) + body.numGT3 * sizeof(POLY_GT3);
+	size_t meshBytes = body.numB3 * sizeof(POLY_F3) + body.numFT3 * sizeof(POLY_FT3) + body.numGT3 * sizeof(CarBodyPrim);
 	if (fullModel)
 	{
 		const int wheelFaces = MAX(gDamWheelModelPtr->num_polys, MAX(gCleanWheelModelPtr->num_polys, gFastWheelModelPtr->num_polys));

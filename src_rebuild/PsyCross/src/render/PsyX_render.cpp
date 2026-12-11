@@ -710,11 +710,13 @@ GLint u_texelSizeLoc;
 	"        fragColor = dither(shaded); return;\n"\
 	"#endif\n"\
 	"		if (v_paintStrength > 0.0) {\n"\
-	"			float h2 = v_texcoord.z * v_texcoord.z;\n"\
+	"			vec3 halfway = normalize(u_air[11].xyz - normalize(v_eyeMetres.xyz));\n"\
+	"			float h2 = clamp(dot(shadingNormal(), halfway), 0.0, 1.0);\n"\
+	"			h2 *= h2;\n"\
 	"			float h4 = h2 * h2;\n"\
 	"			float h8 = h4 * h4;\n"\
 	"			float h16 = h8 * h8;\n"\
-	"			shaded.rgb = skyInCarPaint(shaded.rgb, v_paintStrength); float gloss = (0.32 * h16 + 0.70 * h16*h16*h16) * v_paintStrength * u_water[3].w;\n"\
+	"			shaded.rgb = skyInCarPaint(shaded.rgb, v_paintStrength); float gloss = (0.14 * h16 + 0.32 * h16*h16*h16) * v_paintStrength * u_water[3].w;\n"\
 	"			shaded.rgb += u_air[8].rgb * vec3(1.0, 0.94, 0.82) * gloss;\n"\
 	"		}\n"\
 	"		if (v_waterMaterial > .99) {\n"\
@@ -737,6 +739,7 @@ static const char* gpu_shader_common = R"(
 	flat varying highp int v_discLayer;
 	varying float v_z;
 	varying float v_paintStrength;
+	varying mediump vec3 v_paintNormal;
 	flat varying highp float v_waterMaterial;
     #define WATER_RECEIVER (v_waterMaterial > .99)
 	flat varying highp int v_carOwner;
@@ -778,6 +781,7 @@ const char* gpu_shader_32_rgba =
 	"	attribute vec4 a_texcoord; // uv, color multiplier, dither\n"\
 	"	attribute vec4 a_color;\n"\
 	"	attribute vec4 a_extra; // texcoord.xy ofs, unused.xy\n"\
+	"	attribute vec4 a_normal; // car paint: eye-space corner normal\n"\
 	"	attribute vec4 a_zw;\n"\
 	"	uniform mat4 Projection;\n"\
 	"	uniform mat4 Projection3D;\n"\
@@ -798,6 +802,7 @@ const char* gpu_shader_32_rgba =
 	"		v_color.xyz *= min(a_texcoord.z, 2.0);\n"\
 	"		v_texcoord.z = max(0.0, (a_texcoord.z - 3.0) / 252.0);\n"\
 	"		v_paintStrength = a_texcoord.z >= 3.0 ? a_extra.z / 127.0 : 0.0;\n"\
+	"		v_paintNormal = a_texcoord.z >= 3.0 ? a_normal.xyz : vec3(0.0);\n"\
 	"		v_page_clut.x = fract(page / 16.0) * 1024.0;\n"\
 	"		v_page_clut.y = floor(page / 16.0) * 256.0;\n"\
 	"		v_page_clut.z = fract(a_position.w / 64.0);\n"\
@@ -980,6 +985,8 @@ static ShaderID compileShader(const char* source, int isPsxShader, QuestMaterial
 	glBindAttribLocation(program, a_position, "a_position");
 	glBindAttribLocation(program, a_texcoord, "a_texcoord");
 	glBindAttribLocation(program, a_color, "a_color");
+	glBindAttribLocation(program, a_extra, "a_extra");
+	glBindAttribLocation(program, a_normal, "a_normal");
 
 #if USE_PGXP
 	glBindAttribLocation(program, a_zw, "a_zw");
@@ -1290,6 +1297,7 @@ int GR_InitialisePSX()
 			glEnableVertexAttribArray(a_texcoord);
 			glEnableVertexAttribArray(a_color);
 			glEnableVertexAttribArray(a_extra);
+			glEnableVertexAttribArray(a_normal);
 
 #if USE_PGXP
 			glVertexAttribPointer(a_position, 4, GL_FLOAT, GL_FALSE, sizeof(GrVertex), &((GrVertex*)NULL)->x);
@@ -1302,6 +1310,7 @@ int GR_InitialisePSX()
 			glVertexAttribPointer(a_texcoord, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(GrVertex), &((GrVertex*)NULL)->u);
 			glVertexAttribPointer(a_color, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GrVertex), &((GrVertex*)NULL)->r);
 			glVertexAttribPointer(a_extra, 4, GL_BYTE, GL_FALSE, sizeof(GrVertex), &((GrVertex*)NULL)->tcx);
+			glVertexAttribPointer(a_normal, 4, GL_BYTE, GL_TRUE, sizeof(GrVertex), &((GrVertex*)NULL)->nx);
 		}
 
 		glBindVertexArray(0);

@@ -221,7 +221,8 @@ vec3 localLighting(vec3 albedo) {
     return vec3(0.);
 #endif
     if (u_lightBounds.z <= 0. && lampGrid.z == 0) return vec3(0.);
-    vec3 surfaceNormal = cross(dFdx(v_eyeMetres.xyz), dFdy(v_eyeMetres.xyz));
+    // Derivatives are taken before any branch that varies between pixels.
+    mediump vec3 normal = shadingNormal();
     bool local = u_lightBounds.z > 0. && v_eyeMetres.z <= u_lightBounds.z;
     if (v_eyeMetres.w < .99) return vec3(0.);
     highp uint mask = 0u;
@@ -233,8 +234,6 @@ vec3 localLighting(vec3 albedo) {
         mask = uint(u_tiles[index/4][index%4]);
     }
     if (lampGrid.z == 0 && mask == 0u) return vec3(0.);
-    mediump vec3 normal = normalize(surfaceNormal);
-    normal = faceforward(normal, v_eyeMetres.xyz, normal);
     mediump vec3 viewDir = -normalize(v_eyeMetres.xyz);
     mediump vec3 result = indexedLampLighting(albedo,normal,viewDir);
     while (mask != 0u) {

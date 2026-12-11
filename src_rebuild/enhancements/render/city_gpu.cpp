@@ -235,6 +235,7 @@ uniform highp sampler2DArray atlas;
 uniform highp vec4 u_lightBounds;
 in highp vec4 v_eyeMetres;
 const float v_paintStrength = 0.0;
+const vec3 v_paintNormal = vec3(0.0);
 in vec2 uv;
 flat in int layer;
 flat in int isWater;

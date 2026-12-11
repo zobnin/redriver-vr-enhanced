@@ -40,3 +40,14 @@ constexpr unsigned short questSkyMarker = 0xfffe;
 constexpr unsigned short questFlatPage = 0xffff;
 constexpr int questWorldQuadLength = sizeof(QuestWorldQuad) / 4 - P_LEN;
 static_assert(sizeof(QuestWorldQuad) == 76 && questWorldQuadLength <= 32);
+
+// A car body triangle (code questCarPaintCode). The high byte of pad2 holds the
+// strength of the paint's gloss and sky reflection, 0..127. The corners carry
+// eye-space unit normals (x right, y down, z forward) times 127, so the body is
+// lit per pixel across its smoothed corners rather than by each flat triangle.
+struct QuestCarPaintTri {
+    POLY_GT3 poly;
+    signed char normal[3][4];
+};
+constexpr int questCarPaintLength = sizeof(QuestCarPaintTri) / 4 - P_LEN;
+static_assert(sizeof(QuestCarPaintTri) == sizeof(POLY_GT3) + 12 && questCarPaintLength <= 32);

@@ -34,10 +34,21 @@ vec3 surfaceNormalToEye() {
     vec3 normal = cross(dFdx(v_eyeMetres.xyz),dFdy(v_eyeMetres.xyz));
     return faceforward(normal,v_eyeMetres.xyz,normal) * inversesqrt(max(dot(normal,normal),1.e-14));
 }
+// Car paint interpolates its corners' normals, so a low-polygon body is lit across
+// its smoothed edges instead of triangle by triangle. Everything else is flat.
+vec3 shadingNormal() {
+    vec3 face = surfaceNormalToEye();
+    if (dot(v_paintNormal,v_paintNormal) < 1.e-4) return face;
+    vec3 normal = normalize(v_paintNormal);
+    // At a silhouette the interpolated normal can turn away from the eye.
+    vec3 toEye = -normalize(v_eyeMetres.xyz);
+    float facing = dot(normal,toEye);
+    return facing >= .05 ? normal : normalize(normal + toEye*(.05-facing));
+}
 uniform highp sampler2D u_paintSky;
 vec3 skyInCarPaint(vec3 paint, float fade) {
     if (u_water[5].w == 0.) return paint;
-    vec3 normal = surfaceNormalToEye();
+    vec3 normal = shadingNormal();
     vec3 view = normalize(v_eyeMetres.xyz);
     vec3 ray = reflect(view, normal);
     float up = -dot(cross(u_water[1].xyz,u_water[0].xyz), ray);
@@ -47,11 +58,11 @@ vec3 skyInCarPaint(vec3 paint, float fade) {
     vec3 brightness = vec3(u_air[5].w, u_air[6].w, u_air[7].w);
     vec3 sky = texture(u_paintSky, vec2(azimuth, up)).rgb * brightness * u_air[12].rgb + u_air[4].w;
     float grazing = 1. - clamp(dot(-view, normal), 0., 1.);
-    return mix(paint, sky, (.11 + .34*grazing*grazing)*smoothstep(0.,.08,up)*fade);
+    return mix(paint, sky, (.07 + .22*grazing*grazing)*smoothstep(0.,.08,up)*fade);
 }
 vec3 outdoorLight(vec3 base, float shadow) {
     if (u_air[11].w == 0.) return base*u_air[9].rgb;
-    float facing = dot(surfaceNormalToEye(),u_air[11].xyz);
+    float facing = dot(shadingNormal(),u_air[11].xyz);
     float visible = u_lightBounds.w > .001 ? clamp((shadow-1.)/max(.001,u_lightBounds.w)+1.,0.,1.) : 1.;
     float direct = smoothstep(.015,.62,facing) * visible * u_air[11].w;
     return base * shadow * mix(u_air[9].rgb,u_air[8].rgb,direct);

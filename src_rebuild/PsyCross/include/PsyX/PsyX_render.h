@@ -138,6 +138,9 @@ typedef struct
 	u_char		r, g, b, a;
 
 	char		tcx, tcy, _p0, _p1;
+
+	// Eye-space unit normal times 127 (x right, y down, z forward) for car paint; zero elsewhere.
+	signed char	nx, ny, nz, _p2;
 } GrVertex;
 #pragma pack(pop)
 
@@ -148,6 +151,7 @@ typedef enum
 	a_texcoord,
 	a_color,
 	a_extra,
+	a_normal,
 } ShaderAttrib;
 
 typedef enum
