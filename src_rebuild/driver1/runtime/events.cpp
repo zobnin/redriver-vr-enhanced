@@ -8,6 +8,7 @@
 #include "C/cars.h"
 #include "C/camera.h"
 #include "C/convert.h"
+#include "C/debris.h"
 #include "C/draw.h"
 #include "C/dr2roads.h"
 #include "C/map.h"
@@ -158,13 +159,16 @@ struct Vehicle {
         QuestDrawRigidMesh(mesh, GetMapSceneryColour());
     }
 };
-// Ambient objects on the PS1 city event lists: Miami's bridge cars, blimp and airliner and
-// the two Los Angeles airliners. PS1 0x31df4 moves them; only the flags they use are kept.
+// Objects on the PS1 event lists: Miami's bridge cars, blimp and airliner, the two Los Angeles
+// airliners and the speedboat of Case for a Key. PS1 0x31df4 moves them and 0x31844 adds the
+// boat's spray; only the flags they use are kept.
 struct CityEvent {
     enum : unsigned {
-        bankDamping = 0x1, fixedHeading = 0x2, restartAtEnd = 0x10, steered = 0x40,
-        reverseAtEnd = 0x1000, descend = 0x2000, climb = 0x4000,
+        bankDamping = 0x1, fixedHeading = 0x2, missionHeld = 0x8, restartAtEnd = 0x10, steered = 0x40,
+        spray = 0x200, reverseAtEnd = 0x1000, descend = 0x2000, climb = 0x4000,
     };
+    // An end delay of 0x7D00 holds the object until its mission starts it.
+    static constexpr int heldDelay = 0x7d00;
     static constexpr int startDelay = 100, slowRadius = 6000, slowSpeed = 160, arrivalRadius = 1500;
     static constexpr int landedY = 300, ceilingY = -40000;
     struct Record {
@@ -176,7 +180,7 @@ struct CityEvent {
     Record record{};
     XYPAIR points[Driver1::MonorailPath::capacity]{};
     int modelIndex{-1}, target{}, speed{}, delay{}, bank{};
-    bool waiting{}, reverse{};
+    bool waiting{}, reverse{}, finished{};
     VECTOR_NOPAD position{};
     short angle[3]{}; // X, Y and Z rotation; Y is the heading back along the path
     RigidRenderPose previous{}, frame{};
@@ -187,8 +191,9 @@ struct CityEvent {
         position = {points[0].x, record.height, points[0].y};
         speed = record.flags & restartAtEnd ? record.speed : 0;
         target = 1;
-        delay = startDelay;
+        delay = record.endDelay == heldDelay ? heldDelay : startDelay;
         waiting = true;
+        finished = false;
         reverse = false;
         bank = 0;
         previous = frame = pose();
@@ -226,12 +231,27 @@ struct CityEvent {
         heading &= 4095;
         position.vx -= (speed * RSIN(heading)) >> 12;
         position.vz -= (speed * RCOS(heading)) >> 12;
+        if (flags & spray && speed > 60) {
+            // Spray drifts up from the water 1,000 units astern.
+            const int stern = angle[1] & 4095;
+            VECTOR wake{position.vx + ((RSIN(stern) * 125) >> 9) + (rand() & 127), (rand() & 63) - 60,
+                        position.vz + ((RCOS(stern) * 125) >> 9) + (rand() & 127)};
+            VECTOR drift{0, 10, 0};
+            Setup_Smoke(&wake, 200, 400, 5, speed - 60, &drift, 0);
+        }
         // The descent rate doubles outside the day variant.
         if (!delay && flags & descend) position.vy = std::min(position.vy + (gTimeOfDay == TIME_DAY ? 10 : 20), landedY);
         if (!delay && flags & climb) position.vy = std::max(position.vy - 40, ceilingY);
         if (distance >= arrivalRadius) return;
         target += reverse ? -1 : 1;
         if (target >= 0 && target < record.count) return;
+        if (!(flags & (restartAtEnd | reverseAtEnd)) && (speed < 7 || flags & missionHeld)) {
+            // Hold at the last point and coast to a stop.
+            target -= reverse ? -1 : 1;
+            waiting = finished = true;
+            delay = record.endDelay;
+            return;
+        }
         delay = record.endDelay;
         speed = 0;
         if (flags & reverseAtEnd && !(flags & restartAtEnd)) {
@@ -239,6 +259,9 @@ struct CityEvent {
             reverse = !reverse;
         } else restart();
     }
+
+    // A mission's start command (PS1 flag 0x8).
+    void start() { delay = 0; }
 
     void prepareFrame(float fraction) { frame = InterpolateRigidPose(previous, pose(), fraction); }
 
@@ -288,7 +311,26 @@ std::vector<CityEvent> loadCityEvents(const char* city) {
     }
     return events;
 }
+// Case for a Key's speedboat, from the route of US descriptor 0x7A034: flags 0x248, the hull
+// turned back along the path (0x800) and held until the mission starts it.
+std::optional<CityEvent> loadSpeedboat() {
+    Route route{};
+    char path[] = "D1PACK1\\EVENTS\\SPEEDBOAT.BIN";
+    if (!FileExists(path)) return std::nullopt;
+    const int length = LoadfileSeg(path, reinterpret_cast<char*>(&route), 0, sizeof(route));
+    if (length < 20 || (length - 4) % 8 || route.speed <= 0) return std::nullopt;
+    CityEvent boat;
+    boat.record = {"SPEEDBOAT", CityEvent::spray | CityEvent::steered | CityEvent::missionHeld, route.speed, route.height,
+                   {0, 2048, 0}, CityEvent::heldDelay, int16_t((length - 4) / 8), 0};
+    std::copy_n(route.points, boat.record.count, boat.points);
+    std::copy_n(boat.record.angle, 3, boat.angle);
+    // The mission script loads before the city; stepEvent finds the model once it is resident.
+    boat.restart();
+    return boat;
+}
 Vehicle scripted, metro[6];
+std::optional<CityEvent> speedboat;
+bool speedboatStarted;
 std::vector<CityEvent> cityEvents;
 constexpr int hydeStreetPickup = Driver1Story::base + 23;
 std::optional<int> roofY;
@@ -306,8 +348,11 @@ void resetEvent(int number) {
     altitude = 0;
     moving = number == base + 23;
     scripted = Vehicle{};
+    speedboat.reset();
+    speedboatStarted = false;
     roofY.reset();
-    if (modelName) scripted.load(modelName, number == base + 12 || number == hydeStreetPickup ? Service::missionTrain : Service::other);
+    if (number == base + 47) speedboat = loadSpeedboat();
+    else if (modelName) scripted.load(modelName, number == base + 12 || number == hydeStreetPickup ? Service::missionTrain : Service::other);
 }
 
 void activateEventMarker(int slot) {
@@ -316,10 +361,10 @@ void activateEventMarker(int slot) {
 }
 
 bool eventTargetPosition(const MS_TARGET* target, VECTOR& position) {
-    if (!mission(gCurrentMissionNumber) || !scripted.count || marker < 0 || target != &MissionTargets[marker] ||
-        target->type != Target_Point || target->s.point.radius != movingPointRadius)
+    if (!mission(gCurrentMissionNumber) || (!scripted.count && !speedboat) || marker < 0 ||
+        target != &MissionTargets[marker] || target->type != Target_Point || target->s.point.radius != movingPointRadius)
         return false;
-    const auto& centre = scripted.frame.position;
+    const auto& centre = speedboat ? speedboat->frame.position : scripted.frame.position;
     position = {centre.vx, centre.vy + roofY.value_or(0), centre.vz};
     return true;
 }
@@ -332,9 +377,14 @@ void captureEventStep() {
 
 void prepareEventFrame(float fraction) {
     scripted.prepareFrame(fraction);
+    if (speedboat) speedboat->prepareFrame(fraction);
 }
 
 bool eventFinished() {
+    if (speedboat) {
+        if (speedboat->finished) marker = -1;
+        return speedboat->finished;
+    }
     if (!scripted.count) return true;
     const bool arrived = scripted.train ? scripted.train->travel >= scripted.train->path.length()
                                         : scripted.to >= scripted.count;
@@ -344,10 +394,12 @@ bool eventFinished() {
 }
 
 void stepEvent() {
-    if (!scripted.count) return;
-    if (scripted.modelIndex < 0) scripted.modelIndex = FindModelIdxWithName(modelName);
-    if (!roofY && scripted.modelIndex >= 0) {
-        MODEL* mesh = modelpointers[scripted.modelIndex];
+    if (!scripted.count && !speedboat) return;
+    if (speedboat && speedboat->modelIndex < 0) speedboat->modelIndex = FindModelIdxWithName(speedboat->record.model);
+    if (!speedboat && scripted.modelIndex < 0) scripted.modelIndex = FindModelIdxWithName(modelName);
+    const int modelIndex = speedboat ? speedboat->modelIndex : scripted.modelIndex;
+    if (!roofY && modelIndex >= 0) {
+        MODEL* mesh = modelpointers[modelIndex];
         if (mesh && mesh != &dummyModel && mesh->instance_number >= 0)
             mesh = mesh->instance_number < num_models_in_pack ? modelpointers[mesh->instance_number] : nullptr;
         if (mesh && mesh->num_vertices) {
@@ -356,7 +408,14 @@ void stepEvent() {
                 [](const SVECTOR& a, const SVECTOR& b) { return a.vy < b.vy; })->vy;
         }
     }
-    if (moving) {
+    if (speedboat) {
+        // The boat waits at its mooring until the mission starts it.
+        if (moving && !speedboatStarted) {
+            speedboat->start();
+            speedboatStarted = true;
+        }
+        speedboat->step();
+    } else if (moving) {
         scripted.advance();
         if (gCurrentMissionNumber == base + 19 && altitude < 12000) altitude += 20;
         if (altitude) scripted.position.vy = scripted.route.height - altitude;
@@ -368,13 +427,15 @@ void stepEvent() {
             marker = -1;
             return;
         }
-        t.s.point.posX = scripted.position.vx;
-        t.s.point.posZ = scripted.position.vz;
+        const auto& centre = speedboat ? speedboat->position : scripted.position;
+        t.s.point.posX = centre.vx;
+        t.s.point.posZ = centre.vz;
     }
 }
 
 void drawEvent() {
     scripted.draw();
+    if (speedboat) speedboat->draw();
     if (MainPlayer.playerCarId >= 0) drawCargo(car_data[MainPlayer.playerCarId]);
 }
 } // namespace Driver1Story
