@@ -75,6 +75,16 @@ To check a new build, turn your head while stationary and lean sideways to check
 adb -d logcat -s REDRIVER2-VR SDL 'AndroidRuntime:E'
 ```
 
+## Start a Driver 1 story stage directly
+
+To test one job or stage without the menus, start the game with the `questDriver1Stage` extra. Give the story script number. For a stage that continues where the previous one ended, also give the car's X, Z and heading. The stage runs as a replay: it continues through the job's later stages and does not change the saved campaign. For example, this command starts the boat chase in **Case for a Key** at the exchange point.
+
+```sh
+adb -d shell am start -S -n io.github.opendriver2.quest/.DriveActivity --es questDriver1Stage "'47 121652 13861 0'"
+```
+
+On Linux, pass the same values with `-driver1-stage`, for example `../build/redriver2 -nointro -driver1-stage 47 121652 13861 0`. Scripts 0–43 are the listed jobs. Scripts 44–55 are later stages; the ladder never runs script 52. [Story dispatcher](../src_rebuild/driver1/runtime/story.cpp)
+
 ## Measure driving performance
 
 Wear the headset and keep the game in focus for the entire benchmark. With the APK and game data installed, run these commands from the repository root using Python 3.9 or later and ADB.

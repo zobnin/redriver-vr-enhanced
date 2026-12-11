@@ -11,6 +11,16 @@ public final class DriveActivity extends SDLActivity {
 
     @Override
     protected String[] getArguments() {
+        String stage = getIntent().getStringExtra("questDriver1Stage");
+        if (stage != null) {
+            // Testing aid: a Driver 1 story script, optionally followed by the car's X, Z and heading.
+            String[] values = stage.trim().split("\\s+");
+            String[] arguments = new String[values.length + 2];
+            arguments[0] = "-nointro";
+            arguments[1] = "-driver1-stage";
+            System.arraycopy(values, 0, arguments, 2, values.length);
+            return arguments;
+        }
         String route = getIntent().getStringExtra("questBenchmark");
         if (route == null) return new String[] { "-nointro" };
         String effect = getIntent().getStringExtra("questBenchmarkEffect");

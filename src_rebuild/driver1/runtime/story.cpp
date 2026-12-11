@@ -366,6 +366,19 @@ const char* replay(int number) {
     GameType = GAME_MISSION;
     return nullptr;
 }
+const char* replayStage(int number, const Spawn& car) {
+    if (!installed() || !mission(number)) return "This Driver 1 stage is unavailable";
+    progress = {};
+    progress.spawn = car;
+    replayNext = -1;
+    for (int i = 0; i < int(nodes.size()); ++i)
+        if (nodes[i].type == drive && base + scriptIndex(nodes[i].data) == number) progress.node = i;
+    replayMission = number;
+    pending = true;
+    atRoom = introPending = false;
+    GameType = GAME_MISSION;
+    return nullptr;
+}
 bool replaying() { return replayMission >= 0; }
 bool continueReplay() {
     const int stage = replayNext;

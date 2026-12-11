@@ -35,6 +35,8 @@ enum class Checkpoint { none, active, complete };
 Checkpoint checkpoint();
 const char* start(bool resume);
 const char* replay(int number);
+// Testing aid: replays any story script, including a later stage, from a given car.
+const char* replayStage(int number, const Spawn& car);
 bool replaying();
 // After a replayed stage: plays the films and launches the job's next stage, if it has one.
 bool continueReplay();

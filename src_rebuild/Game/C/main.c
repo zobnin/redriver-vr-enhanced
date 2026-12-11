@@ -1942,6 +1942,27 @@ int redriver2_main(int argc, char** argv)
         {
             i += 2; // Parsed before renderer initialization.
         }
+        else if (!strcmp(argv[i], "-driver1-stage") && i + 1 < argc)
+        {
+            // Testing aid: replay one Driver 1 story script and its later stages. A stage that
+            // continues the previous one can take the car's X, Z and heading.
+            Driver1Story::Spawn car{};
+            const int number = Driver1Story::base + atoi(argv[++i]);
+            if (i + 3 < argc && argv[i + 1][0] != '-') {
+                car = {1, atoi(argv[i + 1]), atoi(argv[i + 2]), atoi(argv[i + 3]), Driver1::playerBody(0), 0}; // Body 0 is the police car.
+                i += 3;
+            }
+            if (const char* error = Driver1Story::replayStage(number, car))
+                printError("%s\n", error);
+            else
+            {
+                SetFEDrawMode();
+                gInFrontend = 0;
+                AttractMode = 0;
+                GameType = GAME_MISSION;
+                SetState(STATE_GAMESTART); // State_GameStart dispatches the story stage.
+            }
+        }
 #endif
 		else if (!strcmp(argv[i], "-nointro"))
 		{
