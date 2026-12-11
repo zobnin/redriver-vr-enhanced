@@ -1394,7 +1394,6 @@ void SetFullscreenMapMatrix(void)
 // [D] [T]
 void DrawFullscreenMap(void)
 {
-	char str[64];
 	TILE *polys;
 	TILE_1 *tile1;
 	POLY_FT4 *back, *prevback;
@@ -1680,26 +1679,9 @@ void DrawFullscreenMap(void)
 	tile1->y0 = vec.vz;
 
 	DrawPrim(tile1);
-
-	null = (POLY_FT3 *)current->primptr;
-	setPolyFT3(null);
-
-	null->x0 = -1;
-	null->y0 = -1;
-	null->x1 = -1;
-	null->y1 = -1;
-	null->x2 = -1;
-	null->y2 = -1;
-	null->tpage = fonttpage;
-
-	DrawPrim(null);
 	DrawSync(0);
 
-	SetTextColour(128, 128, 128);
-
-	// print string with special characters representing some images inserted into it
-	sprintf(str, "\x80 %s \x81 %s \x8a %s", G_LTXT(GTXT_Back), G_LTXT(GTXT_Rotation), G_LTXT(GTXT_Move));
-	PrintStringCentred(str, SCREEN_H - 30); // 226
+	// The PS1 button hints (triangle, circle, D-pad) do not match the port's controls and are not drawn.
 }
 
 // [D] [T]
