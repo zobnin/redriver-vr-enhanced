@@ -1,10 +1,10 @@
 # Driver for PlayStation — disc formats, import and runtime
 
-The supported US disc boots `SLUS_008.42`. The importer reads `SYSTEM.CNF` first and rejects any other release by name, for example a European `SLES` disc, because every file size, digest and executable offset it checks belongs to the US release. Each city LEV holds geometry, textures, vehicle models, streets and physical surfaces. A separate mission container supplies all cities. The importer keeps coordinates in Driver 1 units, translates the data layout and installs a pack that the shared renderer can read. Driver 1 mission and vehicle code lives in its own runtime. [Importer](../src_rebuild/driver1/import.cpp) · [Runtime](../src_rebuild/driver1/runtime)
+The supported US disc boots `SLUS_008.42`. The importer reads `SYSTEM.CNF` first and rejects any other release by name, for example a European `SLES` disc, because every file size, digest and executable offset it checks belongs to a US pressing. It accepts both US pressings and tells them apart by the executable's digest. See [US pressings](#us-pressings). Each city LEV holds geometry, textures, vehicle models, streets and physical surfaces. A separate mission container supplies all cities. The importer keeps coordinates in Driver 1 units, translates the data layout and installs a pack that the shared renderer can read. Driver 1 mission and vehicle code lives in its own runtime. [Importer](../src_rebuild/driver1/import.cpp) · [Runtime](../src_rebuild/driver1/runtime)
 
 ## Disc layout
 
-The inspected US single-track BIN is 747,002,256 bytes. The CUE specifies `MODE2/2352`. ISO 9660's primary volume descriptor is at sector 16. Ordinary files use 2,048 payload bytes starting at byte 24 of each raw sector. The sector numbers below are relative to the start of the track.
+The inspected June 1999 single-track BIN is 747,002,256 bytes. The CUE specifies `MODE2/2352`. ISO 9660's primary volume descriptor is at sector 16. Ordinary files use 2,048 payload bytes starting at byte 24 of each raw sector. The sector numbers below are relative to the start of the track.
 
 | Disc path | First sector | Bytes | Contents |
 | --- | ---: | ---: | --- |
@@ -13,12 +13,26 @@ The inspected US single-track BIN is 747,002,256 bytes. The CUE specifies `MODE2
 | `DRIVER/LEVELS/LA.LEV` | 6506 | 5,627,904 | Los Angeles |
 | `DRIVER/LEVELS/NEWYORK.LEV` | 11713 | 6,854,656 | New York |
 | `DRIVER/SOUND/MUSIC.BIN` | 16110 | 886,840 | XM modules and instrument banks |
-| `DRIVER/MISSIONS/MISSION.BLK` | 63165 | 70,692 | Mission and driving-game scripts |
+| `DRIVER/MISSIONS/MISSION.BLK` | 63165 | 70,692 | Mission and driving-game scripts (70,736 in July) |
 | `DRIVER/DATA/SKY.BIN` | 208 | 228,988 | City panoramas |
 | `DRIVER/DATA/MLADDER.PSX` | 206 | 3,816 | Undercover campaign ladder |
 | `DRIVER/REPLAYS/REPLAY.BLK` | 15501 | 1,123,748 | Recorded control streams |
 
 The other level files include `CREDITS.LEV`, `FLAT.LEV`, `IVIEW.LEV` and `TRAIN.LEV`. Menu resources live in `FRNT`, graphics in `GFX`, films in `NFMV/RENDER*.STR`, and interleaved audio in `XA`. An ISO with 2,048-byte sectors preserves ordinary files, including the garage level, scripts and flybys. Preserving the original story films and phone calls requires the raw Mode 2 media sectors. [Disc reader](../src_rebuild/disc) · [Media playback](../src_rebuild/enhancements/presentation/disc_movie.cpp)
+
+### US pressings
+
+Two US pressings exist. The June 1999 volume is dated 14 June and its single-track BIN is 747,002,256 bytes (CRC32 `cd910672`). The July 1999 volume is dated 23 July, its BIN is 747,030,480 bytes (CRC32 `6208af86`) and its files sit 12 sectors later. The table above lists the June pressing. Of the 105 files outside `NFMV` and `XA`, 8 differ:
+
+| File | July 1999 change |
+| --- | --- |
+| `SLUS_008.42` | Relinked. The chassis banks and event descriptors are unchanged but start `0x340` bytes later. Credits `GameLaunch` is at `0x24754` instead of `0x246d8`, and the game state, tick, car and traffic tables in RAM are `0x340` higher. |
+| `MISSION.BLK` | 70,736 bytes. Script 23 gains the message "The trolley's on its way." Script 35 gains opcode 10. The driving-game scripts 56–113 are unchanged. |
+| `MIAMI.LEV`, `NEWYORK.LEV` | Edited. Miami is 5,060,608 bytes. |
+| `CRED.BIN`, `IVIEW.BIN`, `FRONTEND.BIN` | Relinked. The credit lines, garage values and answerphone table keep their offsets and content. |
+| `MCARD.BIN` | Not imported. |
+
+Imports from the two pressings produce identical chassis, events, driving games and credits drive. Films and phone recordings differ only in the sector addresses of their raw headers. [Pressing table](../src_rebuild/driver1/import.cpp)
 
 ## Level container and world units
 
@@ -53,7 +67,7 @@ The imported `ROADSURF` section stores the 1,500-unit grid, cell rotations, tria
 
 ## Scripts and Undercover
 
-The first word of `MISSION.BLK` is 496. Its first 496 bytes contain 124 increasing `u32` offsets, starting at 496, 2020 and 2496 and ending at 70,692. Adjacent offsets delimit 123 scripts across story and driving-game modes. Every command starts with a 32-bit opcode and has an opcode-dependent payload. In the first script, 22 includes the parameter 60 and a 16-byte field for `THE BANK JOB`. Opcode 19 sets X/Z to (293839, −59343), 52 sets heading 1027, 34 selects city 0, and two instances of 54 place cars. [Runtime script reader](../src_rebuild/driver1/runtime/story.cpp) · [Upstream PS1 opcode parser](https://github.com/E75/Redriver_ReExtended/blob/bae98313c5b98004220ac4c9d2847c136754c999/src_rebuild/tools/d1conv/spike/d1mission.py)
+The first word of `MISSION.BLK` is 496. Its first 496 bytes contain 124 increasing `u32` offsets, starting at 496, 2020 and 2496 and ending at the file size, 70,692 bytes in the June pressing. Adjacent offsets delimit 123 scripts across story and driving-game modes. Every command starts with a 32-bit opcode and has an opcode-dependent payload. In the first script, 22 includes the parameter 60 and a 16-byte field for `THE BANK JOB`. Opcode 19 sets X/Z to (293839, −59343), 52 sets heading 1027, 34 selects city 0, and two instances of 54 place cars. [Runtime script reader](../src_rebuild/driver1/runtime/story.cpp) · [Upstream PS1 opcode parser](https://github.com/E75/Redriver_ReExtended/blob/bae98313c5b98004220ac4c9d2847c136754c999/src_rebuild/tools/d1conv/spike/d1mission.py)
 
 * The garage interview uses `IVIEW.LEV`, `IVIEW.BIN` and `VOICES.BLK` for its enclosure, six parked cars, slalom, manoeuvre checks and instructor. Scenario 117 uses daylight. The second parked group uses a detailed LA body with the garage `PLAYER1LA` mapping on pages 78–79. **Skip garage** advances to the first answerphone job. [Garage](../src_rebuild/driver1/runtime/garage.cpp)
 * `MLADDER.PSX` begins with 182 four-word records containing a command, parameter and two outgoing links. Its tail holds 28 answerphone tables, four offers per room. An eight-byte offer carries a type, message and job link. Disc jobs 1–44 map to scripts 0–43, jobs 53–64 to 44–55. After **The Bank Job**, **Hide the Evidence** leads towards **Case for a Key**, while **Ticco's Ride** leads towards **The Clean Up**. The ladder also selects films, branches and endings.
@@ -103,7 +117,7 @@ Los Angeles uses night lighting in story missions, driving games and free rides.
 
 ## Driving games and reference replays
 
-The Newcastle credits run for 3,327 ticks at 30 Hz. The disc's `CREDITS.R` contains controller inputs and director cameras. Replaying those inputs requires the original physics and the civilians involved in the drive. During import, PCSX-ReARMed runs the verified US disc with its built-in BIOS implementation and writes `CREDITS.DRV` to the user's pack. Each tick stores Tanner and 22 civilian slots, including orientation, model, paint and presence. During the credits the game draws the captured traffic and interpolates its motion between ticks. Interactive chases continue to spawn physical traffic from their own event streams. [Credits importer](../src_rebuild/driver1/credits_import.cpp) · [Credits playback](../src_rebuild/driver1/runtime/credits.cpp)
+The Newcastle credits run for 3,327 ticks at 30 Hz. The disc's `CREDITS.R` contains controller inputs and director cameras. Replaying those inputs requires the original physics and the civilians involved in the drive. During import, PCSX-ReARMed runs the verified US disc at the addresses of its pressing with its built-in BIOS implementation and writes `CREDITS.DRV` to the user's pack. Each tick stores Tanner and 22 civilian slots, including orientation, model, paint and presence. During the credits the game draws the captured traffic and interpolates its motion between ticks. Interactive chases continue to spawn physical traffic from their own event streams. [Credits importer](../src_rebuild/driver1/credits_import.cpp) · [Credits playback](../src_rebuild/driver1/runtime/credits.cpp)
 
 The six Undercover car chases use the first six groups in `REPLAY.BLK`. The lead car is present before the flyby and its recorded controls advance with gameplay. Opcode 97 links a mission marker to an existing car. In **The Chase** the script releases Tanner and waits two seconds before linking car 23. The target is already driving during those two seconds. Treating opcode 97 as a spawn instruction would give Tanner a two-second head start.
 

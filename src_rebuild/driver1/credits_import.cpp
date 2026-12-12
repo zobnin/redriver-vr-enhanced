@@ -30,28 +30,27 @@ int word(const uint8_t* p) {
 }
 
 // Issue the same launch request as Cheats > Credits at the original GameLaunch entry.
-// All addresses refer to the US executable whose digest importExecutableData checks.
-void selectCredits(uint8_t* ram) {
-    constexpr uint32_t entry = 0x246d8, request = 0xf000;
+void selectCredits(uint8_t* ram, uint32_t entry) {
+    constexpr uint32_t request = 0xf000;
     if (word(ram + entry) != 0x27bdffd0) return;
-    constexpr uint32_t launch[] = {
+    const uint32_t launch[] = {
         0x24020007, 0xaf820084, 0xaf8200c4, // Newcastle, frontend game mode 7
         0x24020005, 0xaf820098,             // credits submenu
         0x24020001, 0xaf820090,             // show credits
         0xaf8000ac, 0xaf8000b0,             // clear multiplayer and replay selection
-        0x27bdffd0, 0x080091b8, 0x00002021  // original prologue and continuation
+        0x27bdffd0, 0x08000000 | (entry + 8) >> 2, 0x00002021 // original prologue and continuation
     };
     constexpr uint32_t jump[] = {0x08000000 | (request >> 2), 0};
     std::memcpy(ram + request, launch, sizeof(launch));
     std::memcpy(ram + entry, jump, sizeof(jump));
 }
 
-CreditFrame readFrame(const uint8_t* ram) {
+CreditFrame readFrame(const uint8_t* ram, const CreditProgram& program) {
     CreditFrame frame{};
     for (unsigned i = 0; i < frame.size(); ++i) {
         auto& out = frame[i];
-        const auto* car = ram + 0x9ad64 + 396 * i;
-        const auto* ai = ram + 0x98610 + 80 * (i ? i - 1 : 0);
+        const auto* car = ram + program.cars + 396 * i;
+        const auto* ai = ram + program.traffic + 80 * (i ? i - 1 : 0);
         if (i && !ai[1]) { out.model = absentCreditCar; continue; }
         for (int a = 0; a < 3; ++a) out.position[a] = word(car + 0xc8 + 4*a);
         for (int a = 0; a < 4; ++a) {
@@ -78,7 +77,7 @@ struct Core {
 };
 }
 
-void importCreditDrive(int fd, const std::filesystem::path& work, int frames) {
+void importCreditDrive(int fd, const std::filesystem::path& work, int frames, const CreditProgram& program) {
     std::lock_guard<std::mutex> guard(coreMutex);
     // Isolate memory cards and core settings from the user's emulator and game saves.
     const auto scratch = work / ".credits-core";
@@ -104,15 +103,15 @@ void importCreditDrive(int fd, const std::filesystem::path& work, int frames) {
         auto* ram = static_cast<uint8_t*>(retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
         int next = 0;
         for (int step = 0; next < frames && step < 24000; ++step) {
-            const bool started = word(ram + 0x964c8) == 127;
-            if (!started) selectCredits(ram);
+            const bool started = word(ram + program.gameState) == 127;
+            if (!started) selectCredits(ram, program.launch);
             buttons = started ? 0 : step % 90 < 4 ? 8 : step % 90 >= 44 && step % 90 < 48 ? 1 : 0;
             retro_run();
-            if (word(ram + 0x964c8) != 127 || !word(ram + 0x9ad64 + 0xc8)) continue;
-            const int tick = word(ram + 0x96d98);
+            if (word(ram + program.gameState) != 127 || !word(ram + program.cars + 0xc8)) continue;
+            const int tick = word(ram + program.tick);
             if (tick < next) continue;
             if (tick != next) throw std::runtime_error("Missing frame in the Driver 1 credits");
-            const auto frame = readFrame(ram);
+            const auto frame = readFrame(ram, program);
             out.write(reinterpret_cast<const char*>(&frame), sizeof(frame));
             ++next;
         }

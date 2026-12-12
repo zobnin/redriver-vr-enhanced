@@ -1,8 +1,20 @@
 #pragma once
 #include "cities.h"
+#include <cstddef>
 #include <cstdint>
 
 namespace Driver1 {
+// MISSION.BLK opens with a table of script offsets whose last entry is the file size:
+// 70,692 bytes on the June 1999 US pressing and 70,736 on the July 1999 one.
+constexpr size_t missionArchiveLimit = 70736;
+inline bool missionArchiveComplete(const unsigned char* data, size_t bytes) {
+    auto word = [&](size_t at) {
+        return size_t(data[at]) | size_t(data[at+1]) << 8 | size_t(data[at+2]) << 16 | size_t(data[at+3]) << 24;
+    };
+    if (bytes < 8 || bytes % 4) return false;
+    const size_t table = word(0);
+    return table >= 8 && table % 4 == 0 && table <= bytes && word(table - 4) == bytes;
+}
 // Script indices on the PS1 disc are stable across retries and saved replays.
 constexpr int gameBase = 1000;
 constexpr bool drivingGame(int mission) {

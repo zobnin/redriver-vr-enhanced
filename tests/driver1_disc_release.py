@@ -20,7 +20,7 @@ def main():
         (disc("SLES_123.45", driver), "The European Driver disc SLES_123.45 is not supported"),
         (disc("SLUS_011.61", {"DRIVER2": {"FRONTEND.BIN": b"ui"}}), "Not a Driver disc (boots SLUS_011.61)"),
         # The US release passes on to the content checks.
-        (disc("SLUS_008.42", driver), "Missing or unsupported disc resource: SKY.BIN"),
+        (disc("SLUS_008.42", driver), "Missing or unsupported disc resource: SLUS_008.42"),
     ]
     with tempfile.TemporaryDirectory() as work:
         image, dest = Path(work)/"driver.iso", Path(work)/"data"

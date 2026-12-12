@@ -79,9 +79,10 @@ bool Driver1LoadGame(int mission) {
     // predecoded course. Read the live rules from the same source as the importer.
     char archivePath[] = "D1PACK1\\MISSION.BLK";
     if (FileExists(archivePath)) {
-        std::vector<unsigned char> archive(70692);
-        if (LoadfileSeg(archivePath, reinterpret_cast<char*>(archive.data()), 0, archive.size()) != int(archive.size()))
-            return false;
+        std::vector<unsigned char> archive(Driver1::missionArchiveLimit);
+        const int bytes = LoadfileSeg(archivePath, reinterpret_cast<char*>(archive.data()), 0, int(archive.size()));
+        if (bytes <= 0 || !Driver1::missionArchiveComplete(archive.data(), size_t(bytes))) return false;
+        archive.resize(size_t(bytes));
         try {
             game = Driver1::readDrivingGame(archive, script, &policeRules, &pursuitRange);
         } catch (const std::runtime_error&) {

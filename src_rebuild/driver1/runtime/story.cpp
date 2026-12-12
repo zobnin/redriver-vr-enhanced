@@ -9,6 +9,7 @@
 #include "C/system.h"
 #include "ride_menu.h"
 #include "disc_media.h"
+#include "driver1/driving_games.h"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -36,7 +37,8 @@ struct Progress {
 Progress progress, beforeMission;
 std::array<Node, 182> nodes;
 std::array<std::array<Offer, 4>, 28> rooms;
-std::array<int, 70692 / 4> archive;
+std::array<int, Driver1::missionArchiveLimit / 4> archive;
+int archiveBytes;
 std::array<Script, 118> scripts;
 std::array<Offer, 4> choicesAt;
 int playingChoice = -1;
@@ -65,7 +67,7 @@ bool decode(int index) {
     auto& result = scripts[index];
     result = {};
     int begin = archive[index], end = archive[index + 1];
-    if (begin < archive[0] || end < begin || end > int(sizeof(archive)) || (begin | end) % 4) return false;
+    if (begin < archive[0] || end < begin || end > archiveBytes || (begin | end) % 4) return false;
     for (int pos = begin / 4; pos < end / 4;) {
         const int* p = archive.data() + pos;
         const int remaining = end / 4 - pos;
@@ -305,8 +307,11 @@ bool installed() {
     if (!FileExists(ladder) || LoadfileSeg(ladder, (char*)&n, 0, 4) != 4 || n != int(nodes.size()) ||
         LoadfileSeg(ladder, (char*)nodes.data(), 4, sizeof(nodes)) != sizeof(nodes) ||
         LoadfileSeg(ladder, (char*)&r, 4 + sizeof(nodes), 4) != 4 || r != int(rooms.size()) ||
-        LoadfileSeg(ladder, (char*)rooms.data(), 8 + sizeof(nodes), sizeof(rooms)) != sizeof(rooms) ||
-        LoadfileSeg("D1PACK1\\MISSION.BLK", (char*)archive.data(), 0, sizeof(archive)) != sizeof(archive))
+        LoadfileSeg(ladder, (char*)rooms.data(), 8 + sizeof(nodes), sizeof(rooms)) != sizeof(rooms))
+        return false;
+    archiveBytes = LoadfileSeg("D1PACK1\\MISSION.BLK", (char*)archive.data(), 0, sizeof(archive));
+    if (archiveBytes <= 0 ||
+        !Driver1::missionArchiveComplete(reinterpret_cast<const unsigned char*>(archive.data()), size_t(archiveBytes)))
         return false;
     for (const auto& node : nodes) {
         if (node.type == stop) continue;
