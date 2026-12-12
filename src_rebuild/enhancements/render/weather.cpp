@@ -22,6 +22,10 @@ constexpr int radius = 2304, above = 1350, below = 768;
 std::array<Drop, MAX_RAIN_DROPS> drops;
 int active;
 VECTOR wind;
+// Camera travel over the last tick: streaks are drawn relative to the viewer,
+// so when driving the drops ahead fly at the camera like the PSX screen trails.
+VECTOR lastCamera, cameraStep;
+bool haveLastCamera;
 float flash;
 uint32_t seed;
 
@@ -41,18 +45,39 @@ QuestEyePoint rotate(float x, float y, float z) {
 void reset() {
     active = 0;
     flash = 0;
+    haveLastCamera = false;
+    cameraStep = {};
     seed = 0x37ad125bu ^ uint32_t(gCurrentMissionNumber);
 }
 
 void strike(float brightness) { flash = std::max(flash, brightness); }
 float skyFlash() { return gWeather == WEATHER_RAIN && !NoRainIndoors ? flash : 0.f; }
 
-void step(int rainIntensity) {
+void step(int rainIntensity, bool viewerTravel) {
     flash = gWeather == WEATHER_RAIN && flash > .002f ? flash * .84f : 0.f;
     const bool snow = gWeather == WEATHER_SNOW && !NoRainIndoors;
     if (rainIntensity < 0 && !snow) {
         active = 0;
+        haveLastCamera = false;
+        cameraStep = {};
         return;
+    }
+
+    cameraStep = {};
+    if (!viewerTravel) {
+        // Scripted cameras fly freely; the drops keep falling straight in front of them.
+        haveLastCamera = false;
+    } else if (haveLastCamera) {
+        const VECTOR travel{camera_position.vx-lastCamera.vx, camera_position.vy-lastCamera.vy,
+            camera_position.vz-lastCamera.vz};
+        // A longer jump is a camera cut, not motion.
+        constexpr int maxTravel = 1200;
+        if (std::abs(travel.vx) < maxTravel && std::abs(travel.vy) < maxTravel && std::abs(travel.vz) < maxTravel)
+            cameraStep = travel;
+    }
+    if (viewerTravel) {
+        lastCamera = camera_position;
+        haveLastCamera = true;
     }
 
     GetSmokeDrift(&wind);
@@ -80,6 +105,7 @@ void drawRain(float tickFraction, bool fromCabin) {
     // Both eyes project the same world-space streak at the same simulation time.
     const auto drift = rotate(-2*wind.vx, 0, -2*wind.vz);
     const auto down = rotate(0, 1, 0);
+    const auto travel = rotate(cameraStep.vx, cameraStep.vy, cameraStep.vz);
     for (int i = 0; i < active; ++i) {
         const auto& d = drops[i];
         const auto& p = d.position;
@@ -107,7 +133,8 @@ void drawRain(float tickFraction, bool fromCabin) {
             q.tag.pad0 = q.tag.pad1 = q.tag.pad2 = 125;
             continue;
         }
-        const QuestEyePoint tail{head.x-velocity.x, head.y-velocity.y, head.z-velocity.z};
+        // The trail follows the drop's motion as the moving viewer sees it.
+        const QuestEyePoint tail{head.x-velocity.x+travel.x, head.y-velocity.y+travel.y, head.z-velocity.z+travel.z};
         if (std::min(head.z,tail.z) < 160 || std::abs(head.x) > 2*head.z+128 || std::abs(head.y) > 2*head.z+128)
             continue;
 

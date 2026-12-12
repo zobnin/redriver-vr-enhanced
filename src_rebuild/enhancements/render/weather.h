@@ -4,6 +4,7 @@ namespace CityWeather {
 void reset();
 void strike(float brightness);
 float skyFlash();
-void step(int rainIntensity);
+// viewerTravel: trail the drops against the camera's motion (player camera only).
+void step(int rainIntensity, bool viewerTravel);
 void drawRain(float tickFraction, bool fromCabin);
 }

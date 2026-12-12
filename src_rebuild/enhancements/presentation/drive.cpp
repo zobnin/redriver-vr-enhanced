@@ -401,7 +401,7 @@ void DriveTick(const DriveInput& input) {
         const bool hadScriptCamera = Driver1::Flyby::cameraActive();
         Driver1::Flyby::advance();
         // The flyby holds the world still, but rain keeps falling past its camera.
-        if (!pauseflag) CityWeather::step(CurrentRainIntensity(gWeather));
+        if (!pauseflag) CityWeather::step(CurrentRainIntensity(gWeather),false);
         if (hadScriptCamera && playerOwnsCamera()) {
             carView = char(PreferredCamera(false));
             footView = char(PreferredCamera(true));
@@ -564,7 +564,7 @@ void DriveTick(const DriveInput& input) {
     DriverSeat::stepSteering(FrameCnt == 0);
     if (!pauseflag) {
         const int rain=StepRainIntensity(gWeather);
-        CityWeather::step(rain);
+        CityWeather::step(rain,ownsCamera);
         const int id=MainPlayer.playerCarId;
         DriverSeat::stepRain(unsigned(id)<MAX_CARS ? &car_data[id] : nullptr,rain,FrameCnt==0);
     }
