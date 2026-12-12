@@ -488,6 +488,23 @@ bool approachJunction(const CAR_DATA& car) {
     const int metre = CityUnitsPerMetre(GameLevel);
     if (entry < 4*metre || entry > 38*metre) return false;
 
+    // The run goes straight through, so the opposite arm must carry the road on;
+    // at a T-junction or a dead end the car would plough into the wall.
+    if (recording.throughJunctions) {
+        const auto& arms = GET_JUNCTION(junction)->ExitIdx;
+        int arm = 0;
+        while (arm < 4 && arms[arm] != road.id) ++arm;
+        if (arm == 4) return false;
+        const int onward = arms[(arm+2)%4];
+        if (!IS_STRAIGHT_SURFACE(onward) || onward == road.id) return false;
+        const auto& ahead = *GET_STRAIGHT(onward);
+        const bool aheadForward = std::abs(DIFF_ANGLES(ahead.angle, heading)) < 1024;
+        if (std::abs(RSIN(ahead.angle-heading)) > ONE/10 || ahead.length < 12*metre ||
+            ahead.ConnectIdx[aheadForward ? 0 : 2] < 0 ||
+            int64_t(ahead.Midx-s.Midx)*RSIN(heading) + int64_t(ahead.Midz-s.Midz)*RCOS(heading) <= 0)
+            return false;
+    }
+
     // Measure the crossing road so the override lasts through the far-side lanes.
     int halfWidth = road.halfWidth;
     for (int exit : GET_JUNCTION(junction)->ExitIdx) {
@@ -634,7 +651,7 @@ unsigned QuestResetStreetEvents(unsigned freshSeed, bool playableCity) {
         recording.seed = playableCity ? freshSeed | 1u : 0;
         recording.police = QuestRidePoliceEnabled();
         recording.extended = recording.newEncounters = recording.yieldChaseToPlayer = recording.rareSpills = true;
-        recording.recklessJunctions = true;
+        recording.recklessJunctions = recording.throughJunctions = true;
         const auto& settings = GetEnhancementSettings();
         recording.population = {EnhancementEnabled(Enhancement::streetScenery) ? settings.streetDensity : 0,
                                 EnhancementEnabled(Enhancement::events) ? settings.eventFrequency : 0};

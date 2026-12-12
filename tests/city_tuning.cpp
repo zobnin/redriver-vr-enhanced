@@ -45,6 +45,13 @@ int main() {
         assert(words[0] == 0x37564551 && junction.recklessJunctions && junction.rareSpills);
         assert(junction.population.frequency == ride.population.frequency && junction.seed == ride.seed);
 
+        assert(!junction.throughJunctions);
+        ride.throughJunctions = true;
+        ride.save(words);
+        const auto through = StreetRecording::load(words);
+        assert(words[0] == 0x38564551 && through.throughJunctions && through.recklessJunctions && through.rareSpills);
+        assert(through.population.frequency == ride.population.frequency && through.seed == ride.seed);
+
         int furniturePasses = 0;
         for (unsigned seed = 0; seed < 100; ++seed) {
             furniturePasses += replay.population.count(1, seed);

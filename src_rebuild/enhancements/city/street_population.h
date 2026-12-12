@@ -26,6 +26,7 @@ struct StreetRecording {
     bool rareSpills{}; // QEV6 samples cargo spills less often when choosing an encounter.
 
     bool recklessJunctions{}; // QEV7 replaces the periodic weave with a junction encounter.
+    bool throughJunctions{}; // QEV8 runs only junctions where the road carries on straight ahead.
 
     void save(int (&words)[6]) const;
     static StreetRecording load(const int (&words)[6]);

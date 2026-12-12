@@ -52,5 +52,6 @@ The original replay stores controls per game tick. For a ride with interactive e
 | `QEV5` | Ambient police chases yield when the player gains felony |
 | `QEV6` | One in four cargo spill candidates proceeds to site selection |
 | `QEV7` | Reckless drivers run a junction and rejoin traffic after a collision or after crossing it |
+| `QEV8` | Reckless drivers only run junctions where the road continues straight ahead, never a T-junction or dead end |
 
-Fresh rides use QEV7. The desktop CTest suite exercises tree variation, density, intervals and metadata compatibility. [City tuning tests](../tests/city_tuning.cpp)
+Fresh rides use QEV8. The desktop CTest suite exercises tree variation, density, intervals and metadata compatibility. [City tuning tests](../tests/city_tuning.cpp)

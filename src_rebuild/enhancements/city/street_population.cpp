@@ -12,11 +12,12 @@ constexpr int nightRoster = 0x34564551;
 constexpr int felonyRoster = 0x35564551;
 constexpr int rareSpillRoster = 0x36564551;
 constexpr int junctionRoster = 0x37564551;
+constexpr int throughRoster = 0x38564551;
 }
 
 void StreetRecording::save(int (&words)[6]) const {
     const bool tuned = population.density != 100 || population.frequency != 100;
-    words[0] = recklessJunctions ? junctionRoster : rareSpills ? rareSpillRoster : yieldChaseToPlayer ? felonyRoster : newEncounters ? nightRoster :
+    words[0] = throughJunctions ? throughRoster : recklessJunctions ? junctionRoster : rareSpills ? rareSpillRoster : yieldChaseToPlayer ? felonyRoster : newEncounters ? nightRoster :
                tuned ? tunedRoster : (extended ? fullRoster : firstRoster);
     words[1] = int(seed);
     words[2] = int(police);
@@ -28,7 +29,8 @@ void StreetRecording::save(int (&words)[6]) const {
 
 StreetRecording StreetRecording::load(const int (&words)[6]) {
     StreetRecording recording;
-    recording.recklessJunctions = words[0] == junctionRoster;
+    recording.throughJunctions = words[0] == throughRoster;
+    recording.recklessJunctions = recording.throughJunctions || words[0] == junctionRoster;
     recording.rareSpills = recording.recklessJunctions || words[0] == rareSpillRoster;
     recording.yieldChaseToPlayer = recording.rareSpills || words[0] == felonyRoster;
     recording.newEncounters = recording.yieldChaseToPlayer || words[0] == nightRoster;
