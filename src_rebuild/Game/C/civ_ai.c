@@ -5,6 +5,7 @@
 #include "ride_menu.h"
 #include "street_events.h"
 #include "actor_appearance.h"
+#include "traffic_distances.h"
 #include "driver1/runtime/story.h"
 #include "driver1/runtime/chase_replay.h"
 #include "driver1/runtime/roadblock.h"
@@ -67,11 +68,33 @@ int distFurthestCivCarSq = 0;
 // Driver 1 chases keep the original driving. gSmartTraffic is latched when a game starts and stored in its replay.
 int gSmartTraffic = 0;
 
-// Busy streets (Options > Busy streets): civilians enter on an 88 m ring instead of 64 m and leave at 102 m instead
-// of 94 m, still inside the streamed map, and up to 20 drive at once instead of 14 (mission.c). Pedestrians likewise
-// (pedest.c). Police, Caine's limo and recorded pings keep the original ring. Latched when a game starts and stored
-// in its replay; older replays keep the original.
+// Busy streets raises the population and extends the civilian spawn and retirement rings.
+// Police, Caine's limo and recorded pings keep their own spawn rules.
 int gBusyStreets = 0;
+
+TrafficDistances CurrentTrafficDistances()
+{
+	return {GameLevel, gBusyStreets != 0};
+}
+
+static bool IsCivilianTraffic(const CAR_DATA& car)
+{
+	return car.controlType == CONTROL_TYPE_CIV_AI && !car.inform && !reservedSlots[car.id] &&
+		!(car.controlFlags & (CONTROL_FLAG_COP | CONTROL_FLAG_COP_SLEEPING));
+}
+
+TrafficDistances CarTrafficDistances(const CAR_DATA& car)
+{
+	// Police and mission cars still use the engine's Driver 2 distances.
+	return {IsCivilianTraffic(car) ? GameLevel : 0, gBusyStreets != 0};
+}
+
+bool HasScriptedTrafficLifetime(int carId)
+{
+	// Recorded cars follow the lead's route. The script can also keep a target
+	// alive however far Tanner drives from it.
+	return IsDriver1City(GameLevel) && (Driver1::recordedTrafficCar(carId) || Driver1Story::protectedCar(carId));
+}
 
 extern int brakeLength[MAX_CARS];
 static int brakeLeadSpeed[MAX_CARS];		// speed of the car that sets brakeLength, along the own heading (0 when it crosses or comes on)
@@ -95,8 +118,7 @@ static signed char civYieldCar[MAX_CARS];	// a yielding car waits for: 1 = only 
 
 static int SmartCar(CAR_DATA* cp)
 {
-	return gSmartTraffic && cp->controlType == CONTROL_TYPE_CIV_AI && cp->inform == NULL && !reservedSlots[cp->id] &&
-		!(cp->controlFlags & (CONTROL_FLAG_COP | CONTROL_FLAG_COP_SLEEPING)) &&
+	return gSmartTraffic && IsCivilianTraffic(*cp) &&
 		!QuestStreetEventCar(cp) && !(IsDriver1City(GameLevel) && Driver1::recordedTrafficCar(cp->id));
 }
 
@@ -1844,32 +1866,27 @@ int PingOutAllCivCarsAndCopCars(void)
 // checks distance from player and removes car if too far
 int CheckPingOut(CAR_DATA * cp)
 {
-	int dx, dz;
-	int dist;
-
 #ifdef REDRIVER2_ENHANCED
-	// Recorded pings are relative to the lead. Their birth ring can already
-	// be outside the normal player-centred traffic radius.
-	if (IsDriver1City(GameLevel) && Driver1::recordedTrafficCar(cp->id)) return 1;
-	// The script still needs this car, however far Tanner drives from it.
-	if (IsDriver1City(GameLevel) && Driver1Story::protectedCar(cp->id)) return 1;
+	if (HasScriptedTrafficLifetime(cp->id)) return 1;
 #endif
-	dx = MainPlayer.spoolXZ->vx - cp->hd.where.t[0];
-	dz = MainPlayer.spoolXZ->vz - cp->hd.where.t[2];
-	dist = dx * dx + dz * dz;
-
+	const int64_t dx = MainPlayer.spoolXZ->vx - cp->hd.where.t[0];
+	const int64_t dz = MainPlayer.spoolXZ->vz - cp->hd.where.t[2];
 #ifdef REDRIVER2_ENHANCED
-    const int limit = QuestAppearance::trafficRange(gBusyStreets);
+	const bool outside = !CarTrafficDistances(*cp).inCarRange(dx, dz);
 #else
-    const int limit = 24000;
+	const bool outside = dx * dx + dz * dz > 24000 * 24000;
 #endif
-	if (dist > limit * limit && PingOutCar(cp))
+	if (outside && PingOutCar(cp))
 		return 1;
 
-	if (requestStationaryCivCar == 1 && distFurthestCivCarSq < dist)
+	if (requestStationaryCivCar == 1)
 	{
-		furthestCivID = cp->id;
-		distFurthestCivCarSq = dist;
+		const int64_t dist = dx * dx + dz * dz;
+		if (distFurthestCivCarSq < dist)
+		{
+			furthestCivID = cp->id;
+			distFurthestCivCarSq = MIN(dist, INT_MAX);
+		}
 	}
 
 	return 1;
@@ -2101,7 +2118,6 @@ int CreateStationaryCivCar(int direction, int orientX, int orientZ, LONGVECTOR4*
 
 #define PINGIN_DIST_WANTED_MULT			(10)
 #define PINGIN_DIST_MULT		(8)
-#define PINGIN_DIST_WIDE_MULT	(11)
 
 // [D] [T] [A] - some register is not properly decompiled
 int PingInCivCar(int minPingInDist)
@@ -2177,7 +2193,12 @@ int PingInCivCar(int minPingInDist)
 	baseLoc.vz = player[playerNum].spoolXZ->vz;
 
 	// allow to use ping buffer sometimes
-	if (IsPingInfoAvailable())
+	const bool recordedPing = IsPingInfoAvailable();
+#ifdef REDRIVER2_ENHANCED
+	const bool normalTraffic = !recordedPing && !requestCopCar && minPingInDist != 666 && !_CutRec_IsRecording();
+	const auto distances = CurrentTrafficDistances();
+#endif
+	if (recordedPing)
 	{
 		// rely on pings provided by cutscenes/chases
 		int angle;
@@ -2222,7 +2243,6 @@ int PingInCivCar(int minPingInDist)
 	{
 		// randomized pings
 		int angle;
-		int dx, dz;
 		
 		const int maxCookies = requestCopCar ? 55 : 43;
 
@@ -2263,35 +2283,21 @@ int PingInCivCar(int minPingInDist)
 				break;
 			}
 
-			if (requestCopCar != 0)
-			{
-				angle = (cookieCount * ONE) / 56;
-				dx = RSIN(angle) * PINGIN_DIST_WANTED_MULT;
-				dz = RCOS(angle) * PINGIN_DIST_WANTED_MULT;
-			}
-			else
-			{
-				int mult = PINGIN_DIST_MULT;
 #ifdef REDRIVER2_ENHANCED
-				// The limo keeps its own short ring. Cut recordings store cookies replayed on the original ring.
-				if (gBusyStreets && minPingInDist != 666 && !_CutRec_IsRecording())
-					mult = PINGIN_DIST_WIDE_MULT;
-#endif
-				angle = (cookieCount * ONE) / 44;
-				dx = RSIN(angle) * mult;
-				dz = RCOS(angle) * mult;
-			}
-
-			// [A] make limo ping in closer and in right direction
-			if (minPingInDist == 666)
+			if (normalTraffic)
 			{
-				randomLoc.vx = baseLoc.vx + FIXEDH(dx) * 1024;
-				randomLoc.vz = baseLoc.vz + FIXEDH(dz) * 1024;
+				angle = (cookieCount * ONE) / 44;
+				randomLoc.vx = baseLoc.vx + distances.carOffset(RSIN(angle));
+				randomLoc.vz = baseLoc.vz + distances.carOffset(RCOS(angle));
 			}
 			else
+#endif
 			{
-				randomLoc.vx = baseLoc.vx + FIXEDH(dx) * 2048;
-				randomLoc.vz = baseLoc.vz + FIXEDH(dz) * 2048;
+				const int mult = requestCopCar ? PINGIN_DIST_WANTED_MULT : PINGIN_DIST_MULT;
+				const int step = minPingInDist == 666 ? 1024 : 2048;
+				angle = (cookieCount * ONE) / (requestCopCar ? 56 : 44);
+				randomLoc.vx = baseLoc.vx + FIXEDH(RSIN(angle) * mult) * step;
+				randomLoc.vz = baseLoc.vz + FIXEDH(RCOS(angle) * mult) * step;
 			}
 			
 			roadSeg = RoadInCell(&randomLoc);
@@ -2601,10 +2607,17 @@ int PingInCivCar(int minPingInDist)
 	pos[2] = newCar->ai.c.targetRoute[0].z;
 	pos[1] = randomLoc.vy;
 
+#ifdef REDRIVER2_ENHANCED
+	// On wide roads and bends the lane can be well beyond the sampled point.
+	// Reject the placement before it consumes a slot for just one tick.
+	if (normalTraffic && (distances.busy || IsDriver1City(GameLevel)) &&
+		!distances.inCarRange(pos[0] - baseLoc.vx, pos[2] - baseLoc.vz))
+		return 0;
+#endif
+
 	count = 0;
 
-	carCnt = car_data;
-	while (carCnt < &car_data[MAX_CARS])
+	for (carCnt = car_data; carCnt < &car_data[MAX_CARS]; ++carCnt)
 	{
 		if (carCnt->controlType != CONTROL_TYPE_NONE)
 		{
@@ -2619,15 +2632,17 @@ int PingInCivCar(int minPingInDist)
 				dx = pos[0] - carCnt->hd.where.t[0];
 				dz = pos[2] - carCnt->hd.where.t[2];
 
-				sqDist = (dx * dx + dz * dz);
+				// Both proximity tests fit inside this box. Squaring the full
+				// distance between opposite sides of the ring can overflow.
+				if (ABS(dx) >= 4096 || ABS(dz) >= 4096)
+					continue;
+				sqDist = dx * dx + dz * dz;
 
-				if (ABS(dx) < 4096 && ABS(dz) < 4096 && sqDist < retDistSq)
-				{
+				if (sqDist < retDistSq)
 					retDistSq = sqDist;
-				}
 
 				// check if this car's route is too close to others
-				if (ABS(dx) < 0x7000 && ABS(dz) < 0x7000 && sqDist < 9000000)
+				if (sqDist < 9000000)
 				{
 					count++;
 
@@ -2636,7 +2651,6 @@ int PingInCivCar(int minPingInDist)
 				}
 			}
 		}
-		carCnt++;
 	}
 
 	//if (retDistSq != 56)	// [A] This was decompiled wrong. Can't get the meaning for it

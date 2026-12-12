@@ -34,7 +34,20 @@ A patrol that catches a slowing suspect stops both cars. An officer steps out, a
 
 The engine has 26 gameplay car slots. Story events exclude reserved slots, the player, and mission targets. Spawning a parked vehicle also checks outstanding mission car requests, civilian limits and the scripted cars' projected movement over the next second. Distant traffic travels along roads and across intersections without consuming gameplay slots. [Along-street routes](../src_rebuild/enhancements/traffic/avenue_traffic.cpp) · [Crossing routes](../src_rebuild/enhancements/traffic/cross_traffic.cpp)
 
-With **Busy streets** on (it is off by default), civilian traffic enters about 88 m from the player instead of 64 m and leaves at 102 m instead of 94 m, inside the streamed map. Up to 20 civilian cars drive at once instead of 14. Pedestrians enter about 75 m away instead of 50 m, seated pedestrians up to 92 m instead of 72 m, and both leave at 96 m instead of 80 m. Up to 40 pedestrians are placed instead of 30. The engine always has 26 car slots instead of 20, so missions keep the same free slots. Police, Caine's limo and recorded chase traffic use the original distances. Each replay stores the setting it was recorded with; replays from before the option use the original values. [Civilian spawning](../src_rebuild/Game/C/civ_ai.c) · [Pedestrians](../src_rebuild/Game/C/pedest.c)
+**Busy streets** raises the civilian car limit from 14 to 20 and the pedestrian limit from 30 to 40. It is off by default. The engine looks for a road at the entry radius, then places the car on a lane, so the actual distance varies. In Driver 1 and in Driver 2 with Busy streets enabled, the engine skips placements beyond the removal radius. The car fades out over the last 14 m before removal.
+
+| Game | Busy streets | Entry radius | Removal radius |
+| --- | --- | ---: | ---: |
+| Driver 1 | Off | 76 m | 108 m |
+| Driver 1 | On | 104.5 m | 117 m |
+| Driver 2 | Off | 64 m | 93.75 m |
+| Driver 2 | On | 88 m | 101.56 m |
+
+Driver 1 uses 375 units per metre. Its original entry and removal radii span 19 and 27 road cells of 1,500 units each. Busy streets applies the same multipliers as in Driver 2 (11/8 for entry and 13/12 for removal). Beyond the active map regions, cars use the road and height data cached with the level. Driver 2 uses 256 units per metre and rounds each entry coordinate to a 2,048-unit grid. [Distances](../src_rebuild/Game/C/traffic_distances.h) · [Civilian spawning](../src_rebuild/Game/C/civ_ai.c)
+
+In both games, Busy streets moves pedestrian entry from about 50 m to 75 m, seated pedestrian placement from up to 72 m to 92 m, and removal from about 80 m to 96 m. [Pedestrians](../src_rebuild/Game/C/pedest.c)
+
+Police, Caine's limo and recorded chase traffic keep their own spawn rules. Replays use their recorded settings and the current placement rules. This can change the outcome of older Driver 1 replays and Driver 2 replays recorded with Busy streets enabled.
 
 `QuestDislodgeProp` turns a breakable object into a rigid body. The contact position and velocity determine the impulse and torque. Original objects use a region and packed index as their identity because streaming reuses slots. Generated furniture uses position and type. Loose props suspend beyond the 80 m physics radius or outside loaded road surfaces. Litter has a simpler response to wind and passing vehicles. Starting another mission resets the physics scene and its moved-object set. [Contact callback](../src_rebuild/Game/C/debris.c) · [Prop physics](../src_rebuild/enhancements/physics/props.cpp)
 

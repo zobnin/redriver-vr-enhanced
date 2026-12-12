@@ -1058,23 +1058,6 @@ void indexStreetWires(const std::vector<Placement>& sections, const std::vector<
     }
 }
 
-const short* roadMap(int id, int& size) {
-    if (spoolinfo_offsets[id] == 0xffff)
-        return nullptr;
-    const auto* info = reinterpret_cast<const Spool*>(RegionSpoolInfo + spoolinfo_offsets[id]);
-    const int offset = info->offset + info->cell_data_size[0] + info->cell_data_size[1] + info->cell_data_size[2];
-    const char* data = sectors(offset, info->roadm_size);
-    if (!data)
-        return nullptr;
-    const int bytes = info->roadm_size * CDSECTOR_SIZE;
-    int pvs;
-    memcpy(&pvs, data, 4);
-    if (pvs < 0 || pvs > bytes - 4 - 8 - 64 * 64 * 2 || (pvs & 1))
-        return nullptr;
-    size = bytes - 4 - pvs;
-    return reinterpret_cast<const short*>(data + 4 + pvs);
-}
-
 // Water extends underneath the quay meshes in Havana. The collision grid
 // sometimes continues the pavement past the edge of the visible quay.
 using ShoreCell = std::pair<int,int>;
@@ -1112,7 +1095,7 @@ void indexShoreDeck(const Placement& item, const std::vector<CityVertex>& vertic
 void indexWater(int id) {
     if (!meshes[waterModel].count) return;
     int bytes;
-    const auto* map = roadMap(id, bytes);
+    const auto* map = CachedRoadMap(id, bytes);
     if (!map) return;
     uint32_t rows[32]{};
     if (!QuestWaterMask(id, map, bytes, rows))
@@ -1377,7 +1360,7 @@ static bool staticGroundPlane(int x, int z, sdPlane& plane, bool allowBsp) {
     if (rx < 0 || rx >= regions_across || rz < 0 || rz >= regions_down)
         return false;
     int bytes;
-    const short* map = roadMap(rz * regions_across + rx, bytes);
+    const short* map = CachedRoadMap(rz * regions_across + rx, bytes);
     if (!map || map[0] != 2 || map[1] < 8 + 64 * 64 * 2 || map[2] < map[1] || map[2] > bytes)
         return false;
     // Imported roads use spatial partitions even on single-level streets.

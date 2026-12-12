@@ -30,7 +30,7 @@
 #include "foot_controls.h"
 #include "civilian_body.h"
 #include "driver1/runtime/story.h"
-#include "actor_appearance.h"
+#include "traffic_distances.h"
 #include "streets.h"
 #include "street_events.h"
 #include "street_gunfire.h"
@@ -1557,7 +1557,8 @@ void PingInPedestrians(void)
 #endif
 
 #ifdef REDRIVER2_ENHANCED
-	const int ringMult = gBusyStreets ? 12 : 8;	// about 75 m instead of 50 m
+	const auto distances = CurrentTrafficDistances();
+	const int ringMult = distances.busy ? 12 : 8;	// about 75 m instead of 50 m
 #else
 	const int ringMult = 8;
 #endif
@@ -1566,6 +1567,9 @@ void PingInPedestrians(void)
 		pinginPedAngle += 81;
 
 		pingInDist = Random2(0) % 128 + 1536;
+#ifdef REDRIVER2_ENHANCED
+		pingInDist = distances.pedestrianStep(pingInDist);
+#endif
 
 		randomLoc.vy = baseLoc.vy;
 		randomLoc.vx = baseLoc.vx + pingInDist * FIXEDH(RSIN(pinginPedAngle) * ringMult);
@@ -1596,7 +1600,7 @@ void PingInPedestrians(void)
 
 				bFound = 0;
 
-				while (dx * dx + dz * dz > 15999999)
+				while (int64_t(dx) * dx + int64_t(dz) * dz > 15999999)
 				{
 					pPed = pPed->pNext;
 
@@ -1913,7 +1917,7 @@ int PingOutPed(LPPEDESTRIAN pPed)
 #ifdef REDRIVER2_ENHANCED
 	// Pedestrians on an overpass or upper sidewalk can still be clearly visible.
 	const int64_t x = pPed->position.vx - MainPlayer.pos[0], z = pPed->position.vz - MainPlayer.pos[2];
-	const int64_t range = QuestAppearance::pedestrianRange(gBusyStreets);
+	const int64_t range = CurrentTrafficDistances().pedestrianRange();
 	return x*x + z*z > range*range;
 #else
 	int pz;
@@ -2387,8 +2391,9 @@ SEATEDPTR FindSeated(void)
 		// Leave room between seat admission and retirement for a moving car.
 		const int64_t dx = seat->x - MainPlayer.pos[0], dz = seat->z - MainPlayer.pos[2];
 		const int64_t dist = dx*dx + dz*dz;
-		const int near = QuestInitialParkSeat(seat->x, seat->z) ? 4*256 : 50*256;
-		const int64_t far = (gBusyStreets ? 92 : 72) * 256;
+		const auto distances = CurrentTrafficDistances();
+		const int near = (QuestInitialParkSeat(seat->x, seat->z) ? 4 : 50) * distances.metre();
+		const int64_t far = (distances.busy ? 92 : 72) * distances.metre();
 		if (dist >= near*near && dist <= far*far && QuestRoadMapResidentAt(seat->x, seat->z))
 #else
 		int dx = FIXED(seat->x - MainPlayer.pos[0]);

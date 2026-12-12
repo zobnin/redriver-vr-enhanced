@@ -18,7 +18,6 @@
 namespace quest_traffic {
 namespace {
 int farEdge() { return CityViewRadius(GameLevel); }
-constexpr int setback = 4 * metre;
 struct Direction {
     float x, z;
 };
@@ -70,6 +69,7 @@ bool addPoint(std::vector<Node>& nodes, VECTOR_NOPAD p, int main, int side, int 
 // Construct from the main street outwards at either end. Entry is played in reverse.
 bool buildCorner(std::vector<Node>& branch, Corner& turn, int id, bool high, bool entry, VECTOR_NOPAD anchor,
                  Direction outward, int preference, int& stopNode) {
+    const int metre = CurrentTrafficDistances().metre(), setback = 4 * metre;
     const auto& street = *GET_STRAIGHT(id);
     const int link = street.ConnectIdx[high ? 0 : 2];
     if (!IS_JUNCTION_SURFACE(link)) return false;
@@ -123,6 +123,7 @@ bool buildCorner(std::vector<Node>& branch, Corner& turn, int id, bool high, boo
 }
 
 void buildRoute(int id, bool reverse) {
+    const int metre = CurrentTrafficDistances().metre(), setback = 4 * metre;
     const auto& road = *GET_STRAIGHT(id);
     if (road.length < 28 * metre) return;
     int lane = 0;
@@ -185,6 +186,7 @@ bool concealed(const VECTOR_NOPAD& eye, const Node& n) {
     return separation(eye, n.p) >= farEdge() || hidden(eye, n.p, n.yaw);
 }
 bool occupied(const VECTOR_NOPAD& p, int radius) {
+    const int metre = CurrentTrafficDistances().metre();
     for (int i = 0; i < MAX_CARS; ++i) {
         const auto& car = car_data[i];
         if (car.controlType == CONTROL_TYPE_NONE) continue;
@@ -196,13 +198,15 @@ bool occupied(const VECTOR_NOPAD& p, int radius) {
 }
 
 // Check the continuous approach during red lights as well as the moving segments.
-bool safeSegment(float x, float z, float nextX, float nextZ) {
+bool safeSegment(float x, float z, float nextX, float nextZ, int clearance) {
     const float dx = nextX - x, dz = nextZ - z;
     const float t = std::clamp(-(x * dx + z * dz) / std::max(1.f, dx * dx + dz * dz), 0.f, 1.f);
-    return std::hypot(x + t * dx, z + t * dz) >= 123 * metre;
+    return std::hypot(x + t * dx, z + t * dz) >= clearance;
 }
 bool schedule(Trip& trip, const Route& r, size_t first, const VECTOR_NOPAD& eye, int vx, int vz, int now,
               unsigned seed) {
+    const auto distances = CurrentTrafficDistances();
+    const int metre = distances.metre(), clearance = (distances.backgroundStartMetres() + 23) * metre;
     const auto& nodes = r.nodes;
     trip = {};
     trip.route = &r;
@@ -218,7 +222,7 @@ bool schedule(Trip& trip, const Route& r, size_t first, const VECTOR_NOPAD& eye,
         float t = (n.distance - trip.begin) / trip.speed + delay;
         VECTOR_NOPAD view{eye.vx + int(vx * t), eye.vy, eye.vz + int(vz * t)};
         const float nx = n.p.vx - view.vx, nz = n.p.vz - view.vz;
-        if (!safeSegment(x, z, nx, nz) || occupied(n.p, 4 * metre)) return false;
+        if (!safeSegment(x, z, nx, nz, clearance) || occupied(n.p, 4 * metre)) return false;
         x = nx;
         z = nz;
         while (nextTurn < 2) {
@@ -235,7 +239,7 @@ bool schedule(Trip& trip, const Route& r, size_t first, const VECTOR_NOPAD& eye,
                 avenueUsesJunction(turn.junction, crossing, crossing + 64))
                 return false;
             trip.stops[j] = {t, wait};
-            if (!safeSegment(x, z, x - vx * wait, z - vz * wait)) return false;
+            if (!safeSegment(x, z, x - vx * wait, z - vz * wait, clearance)) return false;
             x -= vx * wait;
             z -= vz * wait;
             t += wait;
@@ -263,6 +267,7 @@ bool schedule(Trip& trip, const Route& r, size_t first, const VECTOR_NOPAD& eye,
 }
 
 bool plan(Trip& trip, const Route& r, const VECTOR_NOPAD& eye, int vx, int vz, int now, unsigned seed) {
+    const int metre = CurrentTrafficDistances().metre();
     const auto& nodes = r.nodes;
     // If the whole block is beyond the skyline there can already be a car partway
     // along it. This particularly matters when the player gains on outbound cars.
@@ -308,12 +313,14 @@ void buildAvenues() {
 }
 
 int stepAvenues(const VECTOR_NOPAD& eye, int vx, int vz, int now, int available, bool haveCrossings) {
+    const auto distances = CurrentTrafficDistances();
+    const int metre = distances.metre();
     int active = 0;
     for (auto& car : cars) {
         if (!car.route) continue;
         const float age = now - car.start;
         const auto here = at(*car.route, travelled(car, age));
-        if (age < 0 || age >= car.duration || separation(eye, here.p) <= 100 * metre ||
+        if (age < 0 || age >= car.duration || separation(eye, here.p) <= distances.backgroundStartMetres() * metre ||
             (car.yieldTick >= 0 && now - car.yieldTick >= 16)) {
             car = {};
             continue;
@@ -357,12 +364,14 @@ int stepAvenues(const VECTOR_NOPAD& eye, int vx, int vz, int now, int available,
 }
 
 void drawAvenues(const VECTOR_NOPAD& eye, float tick) {
+    const auto distances = CurrentTrafficDistances();
+    const int metre = distances.metre();
     for (const auto& car : cars) {
         if (!car.route) continue;
         const auto node = at(*car.route, travelled(car, tick - car.start));
         const float d = separation(eye, node.p);
         const float yield = car.yieldTick >= 0 ? 1.f - (tick - car.yieldTick) / 16.f : 1.f;
-        const float coverage = std::clamp(std::min({QuestAppearance::entrance(tick - car.start), (d / metre - 100.f) / 23.f, (farEdge() - d) / (24 * metre),
+        const float coverage = std::clamp(std::min({QuestAppearance::entrance(tick - car.start), (d / metre - distances.backgroundStartMetres()) / 23.f, (farEdge() - d) / (24 * metre),
                                                     (car.duration - (tick - car.start)) / 14.f, yield}),
                                           0.f, 1.f);
         if (coverage > 0.f) QuestDrawCrossingBody(car.model, car.palette, node.p, node.yaw, coverage);

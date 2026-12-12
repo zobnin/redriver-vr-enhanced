@@ -119,7 +119,7 @@ A mission names car roles or exact model names. The validator checks that the ci
 
 ## Engine profiles
 
-The port keeps many PS1 limits on purpose. Original missions are tuned against them, and an original replay holds only controller input, so a changed limit can change what happens on playback. The enhancements that lift a limit are options that the replay header records. Busy streets is the existing example: `MAX_CARS` is 26, but its last 6 slots are used only with the option, which also raises `maxCivCars` from 14 to 20, placed pedestrians from 30 to 40, the traffic range from 24,000 to 26,000 units and the spawn ring from ×8 to ×11.
+The port keeps many PS1 limits on purpose. Original missions are tuned against them, and an original replay holds only controller input, so a changed limit can change what happens on playback. The enhancements that lift a limit are options that the replay header records. Busy streets unlocks the last 6 of the 26 car slots, raises `maxCivCars` from 14 to 20 and placed pedestrians from 30 to 40, and extends the [traffic radii in each game](city-simulation.md#traffic-incidents-and-displaced-props).
 
 A custom mission is not bound by any of this. It loads in the **extended profile**, where limits follow the mission's needs and the platform's capacity instead of the PS1's memory.
 
@@ -127,7 +127,7 @@ A custom mission is not bound by any of this. It loads in the **extended profile
 | --- | --- | --- | --- |
 | Car slots | 20, or 26 with busy streets | Sized for the platform, measured on Quest. Target 48–64. | `MAX_CARS`, `car_data` |
 | Civilian cars | 14, or 20 | What remains of the slots after the mission's essential and scripted cars | `maxCivCars` |
-| Traffic placement | A ring around the player: 44 directions at ×8 or ×11, removed beyond 24,000 or 26,000 units | Biased ahead along the predicted route at the edge of the live ring, removed sooner behind the player. More traffic where the player is going. | `PingInCivCar`, `QuestAppearance::trafficRange` |
+| Traffic placement | 44 directions around the player at 76 or 104.5 m in Driver 1 and 64 or 88 m in Driver 2 | Biased ahead along the predicted route at the edge of the live ring, removed sooner behind the player. More traffic where the player is going. | `PingInCivCar`, `TrafficDistances::carRange` |
 | People | 30 or 40 placed, a pool of 70 | A larger live pool and light crowds without a fixed limit | `MAX_PLACED_PEDS`, `MAX_PEDESTRIANS` |
 | Police | `maxCopCars` up to 4, where 4 has special meaning. One roadblock at a time. Missions checked by number. | Limited only by slots. Several roadblocks. Roles from the dispatcher. | `cop_ai.c`, `Roadblock`, `gCopData` |
 | Lead AI cars | 1 (`SecondPlayer`) | Any number | `leadai.c`, `InitPlayer` |
@@ -176,8 +176,8 @@ Mission logic sees the same queries in every state: `pos`, `distance`, `alive`, 
 | --- | --- |
 | Car slots | The profile's active limit (today `MAX_CARS` is 26: 20 original, 6 for busy streets), minus players and reserved slots |
 | Live people | `MAX_PEDESTRIANS` (70), currently a static array in `pedest.c` |
-| Traffic range | `QuestAppearance::trafficRange` (24,000 or 26,000 units) |
-| Spawn ring | `PingInCivCar` multipliers, wider with busy streets |
+| Traffic range | `TrafficDistances::carRange` (40,500 or 43,875 units in Driver 1 and 24,000 or 26,000 in Driver 2) |
+| Spawn ring | `TrafficDistances::carOffset`, wider with busy streets |
 | Streamed area | Four unpacked regions of 65,536 units (`regions_unpacked`) |
 | Physics radius of props | 80 m |
 | Movers, objects, light people | Pool sizes of the new backends |

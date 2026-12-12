@@ -20,7 +20,7 @@
 
 namespace quest_traffic {
 namespace {
-constexpr int step = 4 * metre, samples = 15;
+constexpr int samples = 15;
 struct Crossing {
     int junction, arm, heading;
     VECTOR_NOPAD lane[samples];
@@ -61,6 +61,7 @@ bool usable(const DRIVER2_STRAIGHT& r, int lane, bool reverse) {
 }
 namespace {
 void addCrossing(int junction, int arm) {
+    const int metre = CurrentTrafficDistances().metre(), step = 4 * metre;
     const auto& j = Driver2JunctionsPtr[junction];
     const int from = j.ExitIdx[arm], to = j.ExitIdx[(arm + 2) % 4];
     if (!IS_STRAIGHT_SURFACE(from) || !IS_STRAIGHT_SURFACE(to) || from == to)
@@ -160,6 +161,8 @@ void QuestStepCrossTraffic() {
         havePreviousEye = false;
         return;
     }
+    const auto distances = CurrentTrafficDistances();
+    const int metre = distances.metre(), nearEdge = distances.backgroundStartMetres();
     const auto eye = observer();
     if (havePreviousEye && separation(eye, previousEye) > 8*metre) {
         // A camera cut is a new viewpoint, not a velocity to extrapolate.
@@ -176,7 +179,7 @@ void QuestStepCrossTraffic() {
         if (!car.route)
             continue;
         const int elapsed = now - car.start;
-        if (elapsed < 0 || elapsed >= car.duration || separation(eye, position(car, float(now))) < 100 * metre)
+        if (elapsed < 0 || elapsed >= car.duration || separation(eye, position(car, float(now))) < nearEdge * metre)
             car = {};
         else if (elapsed > car.duration / 2 && (now & 3) == 0 &&
                  hidden(eye, position(car, float(now)), car.route->heading))
@@ -212,7 +215,7 @@ void QuestStepCrossTraffic() {
         if (free == passing.end())
             break;
         const VECTOR_NOPAD predicted{eye.vx + vx * duration, eye.vy, eye.vz + vz * duration};
-        if (separation(mid, predicted) < 125 * metre || !hidden(predicted, r.lane[samples - 1], r.heading))
+        if (separation(mid, predicted) < (nearEdge + 25) * metre || !hidden(predicted, r.lane[samples - 1], r.heading))
             continue;
         if (!hidden(eye, r.lane[0], r.heading) || !hidden(eye, r.lane[samples - 1], r.heading))
             continue;
@@ -242,6 +245,8 @@ void QuestStepCrossTraffic() {
 
 void QuestDrawCrossTraffic(float fraction) {
     if (!enabled()) return;
+    const auto distances = CurrentTrafficDistances();
+    const int metre = distances.metre();
     drawAvenues(observer(), float(CameraCnt - 1) + fraction);
     for (const auto& car : passing)
         if (car.route) {
@@ -251,7 +256,7 @@ void QuestDrawCrossTraffic(float fraction) {
             // A sharp turn can uncover an exit that was sheltered at spawn. Fade on
             // the moving approach to the endpoint, before the lane or gameplay range ends.
             const float coverage =
-                std::clamp(std::min({QuestAppearance::entrance(tick - car.start), (metres - 100.f) / 25.f,
+                std::clamp(std::min({QuestAppearance::entrance(tick - car.start), (metres - distances.backgroundStartMetres()) / 25.f,
                                      (CityViewRadius(GameLevel) / float(metre) - metres) / 24.f,
                                      (car.duration - (tick - car.start)) / 14.f}),
                            0.f, 1.f);

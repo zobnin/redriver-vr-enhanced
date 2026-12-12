@@ -56,6 +56,10 @@ extern char* RegionSpoolInfo;
 extern char* packed_cell_pointers;
 
 extern int RoadMapRegions[4];
+#ifdef REDRIVER2_ENHANCED
+// Points into the level cache, valid until the next level load.
+short* CachedRoadMap(int region, int& bytes);
+#endif
 
 extern volatile int spoolactive;
 extern volatile int spoolpos_reading;

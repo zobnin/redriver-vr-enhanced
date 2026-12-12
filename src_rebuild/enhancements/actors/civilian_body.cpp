@@ -17,6 +17,7 @@
 #include "C/texture.h"
 #include "civilian_body.h"
 #include "actor_appearance.h"
+#include "C/traffic_distances.h"
 #include "scenery.h"
 #include "streets.h"
 #include "street_jobs.h"
@@ -656,8 +657,9 @@ void QuestDrawCivilian(const PEDESTRIAN &ped) {
     float amount = 1.f;
     if (ped.pedType == CIVILIAN) {
         const float d = std::hypot(float(ped.position.vx-MainPlayer.pos[0]), float(ped.position.vz-MainPlayer.pos[2]));
+        const auto distances = CurrentTrafficDistances();
         amount = std::min(QuestAppearance::spawnEntrance(pose.born, FrameCnt-1+renderFraction),
-                          QuestAppearance::inside(d,QuestAppearance::pedestrianRange(gBusyStreets),12*256));
+                          QuestAppearance::inside(d, distances.pedestrianRange(), 12 * distances.metre()));
     }
     const auto opacity = QuestAppearance::opacity(amount);
     if (!opacity) return;

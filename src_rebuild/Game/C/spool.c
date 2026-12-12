@@ -1453,6 +1453,28 @@ int LoadRegionData(int region, int target_region)
 
 int RoadMapRegions[4];
 
+#ifdef REDRIVER2_ENHANCED
+short* CachedRoadMap(int region, int& bytes)
+{
+	if (!g_CurrentLevelSpoolData || unsigned(region) >= unsigned(num_regions) ||
+		!spoolinfo_offsets || spoolinfo_offsets[region] == 0xffff)
+		return nullptr;
+	const auto* info = reinterpret_cast<const Spool*>(RegionSpoolInfo + spoolinfo_offsets[region]);
+	const int offset = info->offset + info->cell_data_size[0] + info->cell_data_size[1] + info->cell_data_size[2];
+	const int limit = citylumps[GameLevel][CITYLUMP_SPOOL].y / CDSECTOR_SIZE;
+	if (!info->roadm_size || offset > limit - info->roadm_size)
+		return nullptr;
+	char* data = g_CurrentLevelSpoolData + offset * CDSECTOR_SIZE;
+	const int size = info->roadm_size * CDSECTOR_SIZE;
+	int pvs;
+	memcpy(&pvs, data, 4);
+	if (pvs < 0 || pvs > size - 4 - 8 - 64 * 64 * 2 || (pvs & 1))
+		return nullptr;
+	bytes = size - 4 - pvs;
+	return reinterpret_cast<short*>(data + 4 + pvs);
+}
+#endif
+
 // [D] [T]
 void UnpackRegion(int region_to_unpack, int target_barrel_region)
 {

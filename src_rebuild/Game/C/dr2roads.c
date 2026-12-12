@@ -334,6 +334,31 @@ short* sdGetBSP(sdNode *node, XYPAIR *pos)
 
 int sdLevel = 0; // pathfinding value
 
+#ifdef REDRIVER2_ENHANCED
+static bool RoadMapResident(MapRegion region)
+{
+	return region.index >= 0 && loading_region[region.slot] == -1 && RoadMapRegions[region.slot] == region.index &&
+	       RoadMapDataRegions[region.slot] && RoadMapDataRegions[region.slot][0] == 2;
+}
+#endif
+
+static short* RoadMapAt(int x, int z)
+{
+#ifdef REDRIVER2_ENHANCED
+	// A wider Driver 1 ring can straddle three regions on one axis. The two
+	// outer regions share a slot. Use the level cache for the missing one,
+	// both when placing the car and when querying the surface under its wheels.
+	if (IsDriver1City(GameLevel))
+	{
+		const auto region = RoadMapRegionAt(x, z);
+		if (RoadMapResident(region)) return RoadMapDataRegions[region.slot];
+		int bytes;
+		return CachedRoadMap(region.index, bytes);
+	}
+#endif
+	return RoadMapDataRegions[RoadMapBufferSlot(x, z)];
+}
+
 // [D] [T]
 static sdPlane* LookupRoadCell(VECTOR *pos, int& level, bool resolveEvents)
 {
@@ -356,11 +381,11 @@ static sdPlane* LookupRoadCell(VECTOR *pos, int& level, bool resolveEvents)
 	cell.x = cellPos.x & 1023;
 	cell.y = cellPos.y & 1023;
 
-	buffer = RoadMapDataRegions[RoadMapBufferSlot(cellPos.x, cellPos.y)];
+	buffer = RoadMapAt(cellPos.x, cellPos.y);
 
 	plane = GetSeaPlane();
 	
-	if (*buffer != 2)
+	if (!buffer || *buffer != 2)
 		return &default_plane;
 	
 	sdPlane* planeData = (sdPlane*)((char*)buffer + buffer[1]);
@@ -448,15 +473,7 @@ int QuestBspPlane(const sdNode* nodes, int count, int index, int cellX, int cell
 
 bool QuestRoadMapResidentAt(int x, int z)
 {
-	const int size = MAP_REGION_SIZE * MAP_CELL_SIZE;
-	x += units_across_halved - 512;
-	z += units_down_halved - 512;
-	if (size <= 0 || x < 0 || z < 0) return false;
-	const int rx = x / size, rz = z / size;
-	if (rx >= regions_across || rz >= regions_down) return false;
-	const int slot = (rx & 1) + 2 * (rz & 1);
-	return loading_region[slot] == -1 && RoadMapRegions[slot] == rz * regions_across + rx &&
-	       RoadMapDataRegions[slot] && RoadMapDataRegions[slot][0] == 2;
+	return RoadMapResident(RoadMapRegionAt(x - 512, z - 512));
 }
 
 sdPlane* QuestStaticGroundCell(VECTOR *pos)
@@ -487,7 +504,7 @@ int RoadInCell(VECTOR* pos)
 	const bool demo = gDemoLevel != 0;
 	const int stride = demo ? MAP_REGION_SIZE * 2 : 64;
 	const int cell = ((z >> 10) & 63) * stride + ((x >> 10) & 63);
-	sdPlane* plane = FindCellRoadPlane(RoadMapDataRegions[RoadMapBufferSlot(x, z)], cell, demo);
+	sdPlane* plane = FindCellRoadPlane(RoadMapAt(x, z), cell, demo);
 	if (!plane)
 		return -1;
 	pos->vy = sdHeightOnPlane(pos, plane) + 256;

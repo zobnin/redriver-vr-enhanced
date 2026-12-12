@@ -75,6 +75,17 @@ inline int RoadMapBufferSlot(int x, int z)
 	return column | row;
 }
 
+// x and z are already relative to the road grid (world coordinates minus 512).
+inline MapRegion RoadMapRegionAt(int x, int z)
+{
+	const int size = MAP_REGION_SIZE * MAP_CELL_SIZE;
+	x += units_across_halved;
+	z += units_down_halved;
+	if (size <= 0 || x < 0 || z < 0 || x / size >= regions_across || z / size >= regions_down)
+		return {-1, -1};
+	return MapRegionAt(x / size, z / size);
+}
+
 inline int NearbyMapRegions(int margin, MapRegion (&neighbors)[3])
 {
 	const auto direction = [margin](int cell, int region, int count) {

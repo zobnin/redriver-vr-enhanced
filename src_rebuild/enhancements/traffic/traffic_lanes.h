@@ -1,8 +1,8 @@
 #pragma once
+#include "C/traffic_distances.h"
 
 // Both kinds of background driver use immutable road and facade data.
 namespace quest_traffic {
-constexpr int metre = 256;
 float separation(const VECTOR_NOPAD& a, const VECTOR_NOPAD& b);
 unsigned hash(unsigned value);
 VECTOR_NOPAD laneEnd(const DRIVER2_STRAIGHT& road, int lane, bool high);

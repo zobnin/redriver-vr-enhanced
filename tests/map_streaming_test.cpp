@@ -5,6 +5,7 @@
 
 OUT_CELL_FILE_HEADER cell_header{};
 int regions_across, regions_down, region_x, region_z;
+int units_across_halved, units_down_halved;
 int current_barrel_region_xcell, current_barrel_region_zcell;
 
 static bool expect(int x, int z, int cellX, int cellZ, int margin, std::initializer_list<MapRegion> expected)
@@ -50,6 +51,17 @@ int main()
 	ok &= expect(1, 0, 12, 20, 13, {{0, 0}, {4, 3}, {3, 2}});
 	ok &= expect(1, 1, 16, 16, 18, {{3, 2}, {1, 1}, {0, 0}});
 	ok &= expect(0, 0, 16, 16, 18, {});
+
+	// A Driver 1 player in cell 17 can have live cars on both sides of
+	// the current region. The west and east roads share a buffer slot.
+	cell_header.cell_size = 2048;
+	const int playerX = 65536 + 17 * 2048 + 1024;
+	const auto west = RoadMapRegionAt(playerX - 39188 - 512, 0);
+	const auto east = RoadMapRegionAt(playerX + 39188 - 512, 0);
+	ok &= west.index == 0 && east.index == 2 && west.slot == east.slot;
+	ok &= RoadMapRegionAt(-1, 0).index == -1 && RoadMapRegionAt(3 * 65536, 0).index == -1;
+	units_across_halved = units_down_halved = 65536;
+	ok &= RoadMapRegionAt(0, -1).index == 1 && RoadMapRegionAt(0, 0).index == 4;
 
 	// The neighbour stride and the high-edge threshold both come from the map header.
 	cell_header.region_size = 64;
