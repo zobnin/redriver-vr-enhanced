@@ -16,8 +16,8 @@ android {
         applicationId 'io.github.opendriver2.quest'
         minSdk 32
         targetSdk 32
-        versionCode 4
-        versionName '0.3.0'
+        versionCode 5
+        versionName '0.3.1'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild.cmake { targets 'main', 'gamedisc'; arguments '-DANDROID_STL=c++_shared' }
     }
