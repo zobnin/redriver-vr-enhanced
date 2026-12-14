@@ -3,7 +3,7 @@
 #include <cstdio>
 
 namespace {
-int gameTicks, physicsSteps, changedView, honks, handbrakes, entrances, replayConfirms;
+int gameTicks, physicsSteps, changedView, honks, handbrakes, wheelspins, entrances, replayConfirms;
 bool invalidFraction, brakeConfirmedReplay;
 int cutsceneTicks;
 }
@@ -27,6 +27,7 @@ void DriveTick(const DriveInput& input) {
     changedView += input.changeView;
     honks += input.horn;
     handbrakes += input.handbrake;
+    wheelspins += input.wheelspin;
     replayConfirms += input.replayConfirm;
     brakeConfirmedReplay |= input.handbrake && input.replayConfirm;
     entrances += input.enterExit;
@@ -36,12 +37,13 @@ int main() {
     constexpr int rates[] = {30, 60, 72, 90, 144};
     for (const int refresh : rates) {
         DriveClock clock;
-        gameTicks = physicsSteps = changedView = honks = entrances = handbrakes = replayConfirms = 0;
+        gameTicks = physicsSteps = changedView = honks = entrances = handbrakes = wheelspins = replayConfirms = 0;
         brakeConfirmedReplay = false;
         invalidFraction = false;
         for (int frame = 0; frame <= 2 * refresh; ++frame) {
             DriveInput input;
             input.changeView = input.horn = input.handbrake = input.enterExit = frame == 1;
+            input.wheelspin = frame == refresh / 2 + 1;
             input.replayConfirm = frame == refresh + 1;
             // Nanosecond rounding and display prediction jitter should not bunch up motion.
             const auto jitter = frame > 0 && frame < 2 * refresh ? (frame % 3 - 1) * 150000 : 0;
@@ -56,7 +58,7 @@ int main() {
         }
         // There is one initial simulation sample at t=0.
         if (gameTicks != 61 || physicsSteps != 145 || invalidFraction ||
-            changedView != 1 || entrances != 1 || honks != 1 || handbrakes != 1 ||
+            changedView != 1 || entrances != 1 || honks != 1 || handbrakes != 1 || wheelspins != 1 ||
             replayConfirms != 1 || brakeConfirmedReplay) {
             std::fprintf(stderr, "%d Hz produced %d game ticks and %d physics steps\n", refresh, gameTicks, physicsSteps);
             return 1;
@@ -78,6 +80,21 @@ int main() {
     clock.advance(1080000000LL, {});
     if (changedView != 2) {
         std::fprintf(stderr, "Two camera presses between game ticks produced %d view changes\n", changedView);
+        return 1;
+    }
+
+    DriveInput grip;
+    grip.wheelspin = true;
+    wheelspins = 0;
+    clock.advance(1180000000LL, grip); // Three game ticks while held.
+    clock.advance(1185000000LL, {});
+    if (wheelspins != 3) return 1;
+    clock.advance(1186000000LL, grip); // Pause before the pending tap reaches the car.
+    clock.reset();
+    clock.advance(2000000000LL, {});
+    clock.advance(2100000000LL, {});
+    if (wheelspins != 3) {
+        std::fputs("Wheelspin survived a pause\n", stderr);
         return 1;
     }
 

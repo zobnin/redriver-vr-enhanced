@@ -29,7 +29,7 @@ struct DriveInput {
     float steer{}, forward{}, gas{}, brake{};
     float turn{};
     int headYaw{};
-    bool changeView{}, horn{}, enterExit{}, handbrake{};
+    bool changeView{}, horn{}, enterExit{}, handbrake{}, wheelspin{};
     bool lookBack{}, replayConfirm{};
     std::uint16_t extraButtons{}, directorButtons{};
 };

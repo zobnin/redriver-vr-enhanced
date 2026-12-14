@@ -18,7 +18,7 @@ float gameFraction(std::int64_t remaining) {
 void DriveClock::reset() {
     lastFrame = 0;
     pendingViewChanges = 0;
-    enterExit = horn = handbrake = replayConfirm = false;
+    enterExit = horn = handbrake = wheelspin = replayConfirm = false;
 }
 
 bool DriveClock::advance(std::int64_t timeNs, const DriveInput& input) {
@@ -39,6 +39,7 @@ bool DriveClock::advance(std::int64_t timeNs, const DriveInput& input) {
     enterExit |= input.enterExit;
     horn |= input.horn;
     handbrake |= input.handbrake;
+    wheelspin |= input.wheelspin;
     replayConfirm |= input.replayConfirm;
     const auto frameTime = lastFrame ? elapsed * clockScale : untilPhysicsTick;
     lastFrame = timeNs;
@@ -62,11 +63,12 @@ bool DriveClock::advance(std::int64_t timeNs, const DriveInput& input) {
                 step.enterExit = enterExit;
                 step.horn = horn || input.horn;
                 step.handbrake = handbrake || input.handbrake;
+                step.wheelspin = wheelspin || input.wheelspin;
                 step.replayConfirm = replayConfirm || input.replayConfirm;
                 if (QuestBenchmarkActive()) step = QuestBenchmarkInput();
                 DriveTick(step);
                 gameTickSincePhysics = advanced = true;
-                enterExit = horn = handbrake = replayConfirm = false;
+                enterExit = horn = handbrake = wheelspin = replayConfirm = false;
             }
             if (physicsDue) {
                 untilPhysicsTick = physicsPeriod;

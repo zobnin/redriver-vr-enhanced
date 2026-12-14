@@ -534,7 +534,7 @@ static void DecodeReplayPad(u_int word, u_int *pad, char *steer, char *type, boo
 		*pad = QuestPedals::withPressure(tag == 1 ? CAR_PAD_ACCEL : CAR_PAD_BRAKE, (word >> 2) & 127);
 		if (word & (1u << 13)) *pad |= MPAD_R1;
 		if (word & (1u << 14)) *pad |= CAR_PAD_HANDBRAKE;
-		if (word & (1u << 15)) *pad |= CAR_PAD_UP;
+		if (word & (1u << 15)) *pad |= (*pad & CAR_PAD_HANDBRAKE) ? CAR_PAD_UP : CAR_PAD_WHEELSPIN;
 		angle = (word >> 9) & 15;
 	}
 #endif
@@ -612,8 +612,10 @@ void cjpRecord(int stream, u_int *ppad, char *psteer, char *ptype)
 			// Low tags 1/2 identify partial gas/brake. Digital tapes use 0 and Tanner uses 3.
 			t0 = ((*ppad & CAR_PAD_BRAKE) ? 2u : 1u) | (pressure << 2) | ((t1 & 15) << 9);
 			if (*ppad & MPAD_R1) t0 |= 1u << 13;
-			if (*ppad & CAR_PAD_HANDBRAKE) t0 |= 1u << 14;
-			if (*ppad & CAR_PAD_UP) t0 |= 1u << 15;
+			// Up only occurs with the handbrake (exit car). Otherwise bit 15 is free for wheelspin.
+			const bool handbrake = (*ppad & CAR_PAD_HANDBRAKE) != 0;
+			if (handbrake) t0 |= 1u << 14;
+			if (*ppad & (handbrake ? CAR_PAD_UP : CAR_PAD_WHEELSPIN)) t0 |= 1u << 15;
 		}
 #endif
 

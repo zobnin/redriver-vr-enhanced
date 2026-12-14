@@ -15,5 +15,5 @@ private:
     std::int64_t cutsceneFadeRemaining{};
     float renderFraction{1.f};
     unsigned pendingViewChanges{};
-    bool gameTickSincePhysics{}, enterExit{}, horn{}, handbrake{}, replayConfirm{};
+    bool gameTickSincePhysics{}, enterExit{}, horn{}, handbrake{}, wheelspin{}, replayConfirm{};
 };

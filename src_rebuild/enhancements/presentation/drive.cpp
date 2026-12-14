@@ -455,6 +455,7 @@ void DriveTick(const DriveInput& input) {
         if (pad.pedalPressure) buttons |= braking ? CAR_PAD_BRAKE : CAR_PAD_ACCEL;
         if (horn) buttons |= MPAD_R1;
         if (input.handbrake) buttons |= CAR_PAD_HANDBRAKE;
+        else if (input.wheelspin) buttons |= CAR_PAD_WHEELSPIN;
         if (playerOwnsCamera()) {
             if (input.lookBack) buttons |= CAMERA_PAD_LOOK_BACK_DED;
             else if (input.turn < -.65f) buttons |= CAMERA_PAD_LOOK_LEFT;

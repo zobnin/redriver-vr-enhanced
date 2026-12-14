@@ -42,14 +42,16 @@ XrSpace local{}, seat{}, head{};
 PanelAnchor menuAnchor;
 XrTime localSpaceChange{};
 XrActionSet controls{};
-XrAction steering{}, throttle{}, brake{}, changeView{}, menuButton{}, pauseButton{}, stickY{}, horn{}, handbrake{}, enterExit{}, haptics[2]{};
+XrAction steering{}, throttle{}, brake{}, changeView{}, menuButton{}, pauseButton{}, stickY{}, horn{}, enterExit{}, haptics[2]{};
+XrAction wheelspin{}, handbrake{};
 XrAction footTurn{}, lookBack{}, confirmAction{};
 int trackedYaw{};
 XrSessionState state{};
 bool running{};
 bool reportedStereo{};
 bool viewButtonReleased{}, menuButtonReleased{};
-bool pauseReleased{}, enterExitReleased{}, confirmReleased{}, replayConfirmHeld{}, gripping{}, lookingBack{};
+bool pauseReleased{}, enterExitReleased{}, confirmReleased{}, replayConfirmHeld{}, lookingBack{};
+bool wheelspinHeld{}, handbrakeHeld{};
 DriveClock driveClock;
 struct Target {
     XrSwapchain chain{};
@@ -142,6 +144,7 @@ bool createControls() {
         !createAction("accelerate", XR_ACTION_TYPE_FLOAT_INPUT, throttle) ||
         !createAction("brake", XR_ACTION_TYPE_FLOAT_INPUT, brake) ||
         !createAction("change_view", XR_ACTION_TYPE_BOOLEAN_INPUT, changeView) ||
+        !createAction("wheelspin", XR_ACTION_TYPE_FLOAT_INPUT, wheelspin) ||
         !createAction("handbrake", XR_ACTION_TYPE_FLOAT_INPUT, handbrake) ||
         !createAction("confirm", XR_ACTION_TYPE_BOOLEAN_INPUT, confirmAction) ||
         !createAction("look_back", XR_ACTION_TYPE_FLOAT_INPUT, lookBack) ||
@@ -162,6 +165,7 @@ bool createControls() {
         {menuButton, "/user/hand/right/input/thumbstick/click"},
         {throttle, "/user/hand/right/input/trigger/value"},
         {brake, "/user/hand/left/input/trigger/value"},
+        {wheelspin, "/user/hand/left/input/squeeze/value"},
         {handbrake, "/user/hand/right/input/squeeze/value"},
         {confirmAction, "/user/hand/right/input/a/click"},
         {changeView, "/user/hand/right/input/b/click"},
@@ -312,7 +316,7 @@ bool events() {
                 if (!XR_OK(xrEndSession(session))) return false;
                 running = false;
                 viewButtonReleased = menuButtonReleased = pauseReleased = enterExitReleased = confirmReleased = false;
-                replayConfirmHeld = gripping = lookingBack = false;
+                replayConfirmHeld = wheelspinHeld = handbrakeHeld = lookingBack = false;
                 driveClock.reset();
             } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) return false;
         }
@@ -326,6 +330,10 @@ float value(XrAction action) {
     info.action = action;
     XrActionStateFloat result{XR_TYPE_ACTION_STATE_FLOAT};
     return XR_OK(xrGetActionStateFloat(session, &info, &result)) && result.isActive ? result.currentState : 0;
+}
+
+bool gripHeld(XrAction action, bool wasHeld) {
+    return value(action) > (wasHeld ? .40f : .65f);
 }
 
 // Latch edges at headset cadence, including taps between simulation ticks.
@@ -350,7 +358,7 @@ bool pressed(XrAction action, bool& released, bool* down = nullptr) {
 void simulate(XrTime time, GameMenuKey* frontKey) {
     if (state != XR_SESSION_STATE_FOCUSED) {
         driveClock.reset();
-        replayConfirmHeld = gripping = lookingBack = false;
+        replayConfirmHeld = wheelspinHeld = handbrakeHeld = lookingBack = false;
         viewButtonReleased = menuButtonReleased = pauseReleased = enterExitReleased = confirmReleased = false;
         return;
     }
@@ -383,7 +391,7 @@ void simulate(XrTime time, GameMenuKey* frontKey) {
         }
     }
     if (frontKey) {
-        gripping = lookingBack = false;
+        wheelspinHeld = handbrakeHeld = lookingBack = false;
         *frontKey = key;
         return;
     }
@@ -394,7 +402,7 @@ void simulate(XrTime time, GameMenuKey* frontKey) {
     if (!QuestBenchmarkActive() && !QuestInPedGallery() && (QuestUpdatePause(pause, key, steer, y, interact) || QuestUpdateRideMenu(toggle || menuBack, confirm, steer, y)))
         hudDirty = true;
     if (wasOpen || QuestRideMenuVisible()) {
-        gripping = lookingBack = false;
+        wheelspinHeld = handbrakeHeld = lookingBack = false;
         driveClock.reset();
         return;
     }
@@ -410,8 +418,10 @@ void simulate(XrTime time, GameMenuKey* frontKey) {
     input.replayConfirm = replayConfirmHeld;
     lookingBack = value(lookBack) < (lookingBack ? -.45f : -.7f);
     input.lookBack = lookingBack;
-    gripping = value(handbrake) > (gripping ? .40f : .65f);
-    input.handbrake = gripping;
+    wheelspinHeld = gripHeld(wheelspin, wheelspinHeld);
+    handbrakeHeld = gripHeld(handbrake, handbrakeHeld);
+    input.wheelspin = wheelspinHeld;
+    input.handbrake = handbrakeHeld;
     input.enterExit = interact;
     input.changeView = QuestInPedGallery() ? confirm : bPressed;
     if (driveClock.advance(time, input)) hudDirty = true;
