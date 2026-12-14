@@ -1397,31 +1397,33 @@ void DrawMapPSX(int* comp_val, int maxSteps)
 							}
 #endif
 
-							if ((model->shape_flags & (SHAPE_FLAG_WATER | SHAPE_FLAG_TILE)) || 
-								(model->flags2 & (MODEL_FLAG_PATH | MODEL_FLAG_GRASS)))
+							const bool tile = (model->shape_flags & (SHAPE_FLAG_WATER | SHAPE_FLAG_TILE)) ||
+								(model->flags2 & (MODEL_FLAG_PATH | MODEL_FLAG_GRASS));
+							if (tile && legacyVisible && (model->flags2 & MODEL_FLAG_ALLEY))
 							{
-								if (legacyVisible && (model->flags2 & MODEL_FLAG_ALLEY))
+								alleycount++;
+
+								if (alleycount == 13)
 								{
-									alleycount++;
+									QuickUnpackCellObject(ppco, &ci.nearCell, &ground_debris[groundDebrisIndex]);
 
-									if (alleycount == 13)
-									{
-										QuickUnpackCellObject(ppco, &ci.nearCell, &ground_debris[groundDebrisIndex]);
+									if (groundDebrisIndex < MAX_GROUND_DEBRIS - 1)
+										groundDebrisIndex++;
+									else
+										groundDebrisIndex = 0;
 
-										if (groundDebrisIndex < MAX_GROUND_DEBRIS - 1)
-											groundDebrisIndex++;
-										else
-											groundDebrisIndex = 0;
-
-										alleycount = 0;
-									}
+									alleycount = 0;
 								}
+							}
 
 #ifdef REDRIVER2_ENHANCED
-								// Keep road edges and markings in the same world-space projection at every distance.
-								if (batchGround && QuestBatchGround(object, ppco - cell_objects))
-									continue;
+							// Some Driver 1 roads carry only SHAPE_FLAG_ROAD, including junctions in San Francisco.
+							if (batchGround && (tile || (IsDriver1City(GameLevel) && (model->shape_flags & SHAPE_FLAG_ROAD))) &&
+								QuestBatchGround(object, ppco - cell_objects))
+								continue;
 #endif
+							if (tile)
+							{
 								if (drawData.tiles_found < MAX_DRAWN_TILES)
 								{
 #ifdef REDRIVER2_ENHANCED

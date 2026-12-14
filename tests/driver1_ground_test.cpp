@@ -3,6 +3,7 @@
 #include "driver1/ground.h"
 #include "driver1/model_instance.h"
 #include "driver1/runtime/surface.h"
+#include "driver1_ground_edges.h"
 #include "gte/rcossin_tbl.h"
 #include <array>
 #include <cstdio>
@@ -37,6 +38,27 @@ static bool contact(int x, int z, int expectedHeight, int nx, int nz) {
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
 int main() {
+    // Miami's rectangular road tiles meet at right angles at a junction.
+    const EdgeSpan longEdge{-795, 795, 0, 0}, shortEdge{-772, 772, 0, 0};
+    CHECK(groundEdgeFlags(0, {longEdge}, {shortEdge}) == 1);
+    CHECK(groundEdgeFlags(3, {shortEdge}, {longEdge}) == 8);
+    CHECK(groundEdgeFlags(0, {longEdge}, {}) == 0);
+    CHECK(groundEdgeFlags(0, {longEdge}, {{-772, 772, 0, 30}}) == 0);
+    CHECK(groundEdgeFlags(0, {longEdge}, {{-772, -24, 0, 0}, {24, 772, 0, 0}}) == 0);
+    CHECK(groundEdgeFlags(0, {longEdge}, {{0, 772, 0, 0}, {-772, 0, 0, 0}}) == 1);
+
+    // Both faces of an IVIEW slab move together regardless of face order.
+    const EdgeSpan floor{-780, 780, 0, 0}, ceiling{-780, 780, -750, -750};
+    CHECK(groundEdgeFlags(2, {floor, ceiling}, {ceiling, floor}) == 4);
+    CHECK(groundEdgeFlags(1, {floor, ceiling}, {floor}) == groundBehind);
+    CHECK(groundEdgeFlags(1, {ceiling}, {floor}) == 0);
+
+    // Where the raised kerb ends, keep its geometry and separate the flush asphalt.
+    const EdgeSpan asphalt{-669, 772, 0, 0}, kerb{-772, -721, -138, -138};
+    CHECK(groundEdgeFlags(1, {asphalt, kerb}, {asphalt, kerb}) == 2);
+    CHECK(groundEdgeFlags(1, {asphalt, kerb}, {longEdge}) == groundBehind);
+    CHECK(groundEdgeFlags(3, {longEdge}, {asphalt, kerb}) == 0);
+
     // Los Angeles has an area road tile pointing to a textured instance of ROADR1.
     std::array<MODEL, 3> road{};
     road[0].instance_number = -1;

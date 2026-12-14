@@ -8,6 +8,7 @@
 #include <vector>
 #include <GLES3/gl3.h>
 #include "city_gpu.h"
+#include "driver1_ground_edges.h"
 #include "light_gpu.h"
 #include "ambient_models.h"
 #include "ambient_traffic.h"
@@ -60,9 +61,7 @@ struct RoadPlane {
     int center = INT_MAX;
     int riseX{}, riseZ{}; // Height change from the centre to a positive grid edge.
 };
-// Where a Driver 1 ground face crosses a grid line: a stretch of the line in
-// local coordinates and the face height at both of its ends.
-struct EdgeSpan { int from, to, yFrom, yTo; };
+using Driver1::EdgeSpan;
 using RainFace = std::array<SVECTOR, 3>;
 struct MapModel {
     std::vector<RainFace> rainFaces;
@@ -125,7 +124,7 @@ struct Chunk {
 int chunksAcross, chunksDown, maxExtent, shadowFrame = -1;
 std::vector<Chunk> chunks;
 // Ground tiles sit on a 1024-unit grid in Driver 2 and a 1500-unit grid in Driver 1.
-int roadStep() { return IsDriver1City(GameLevel) ? 1500 : 1024; }
+int roadStep() { return IsDriver1City(GameLevel) ? Driver1::groundStep : 1024; }
 // World-space neighbours in local yaw order (+X, -Z, -X, +Z at yaw zero).
 using RoadKey = std::array<int, 5>; // World X, Z, centre Y and half-rise along world X and Z.
 std::map<RoadKey, unsigned> roadNeighbours;
@@ -475,8 +474,8 @@ void buildModel(int type, const ModelTable& models, const PageTable& pages, std:
                 ground = false;
                 continue;
             }
-            const SVECTOR* corners[] = {&vertices[ids[0]], &vertices[ids[1]], &vertices[ids[2]], &vertices[ids[3]]};
-            addOverhang(result, corners, 4);
+            // Painted lines can end above the next tile's asphalt. They follow
+            // the road's trim without requiring matching paint on the other side.
             for (int corner : {0, 1, 3, 1, 2, 3}) {
                 const auto& v = vertices[ids[corner]];
                 output.push_back({v.vx, v.vy, v.vz, face[8], face[9], cityUntextured, face[10],
@@ -1188,7 +1187,6 @@ int worldSide(const CELL_OBJECT& o, int side, int along = 0, int* worldAlong = n
     return result;
 }
 
-constexpr int cityGroundBehind = 32; // Placement detail bit read by the city shader.
 using SideKey = std::array<int, 3>; // Cell X, Z and world side.
 
 std::vector<EdgeSpan> worldSpans(const CELL_OBJECT& o, int side) {
@@ -1201,32 +1199,6 @@ std::vector<EdgeSpan> worldSpans(const CELL_OBJECT& o, int side) {
         else spans.push_back({to, from, o.pos.vy + s.yTo, o.pos.vy + s.yFrom});
     }
     return spans;
-}
-
-int spanHeight(const EdgeSpan& s, int along) {
-    return s.to == s.from ? s.yFrom : s.yFrom + (s.yTo - s.yFrom) * (along - s.from) / (s.to - s.from);
-}
-
-// The neighbour continues every surface past the line at the same height.
-bool overhangCovered(const std::vector<EdgeSpan>& own, const std::vector<EdgeSpan>& other) {
-    constexpr int heightTolerance = 2, gapTolerance = 12;
-    for (const auto& s : own) {
-        std::vector<std::pair<int, int>> parts;
-        for (const auto& n : other) {
-            const int lo = std::max(s.from, n.from), hi = std::min(s.to, n.to);
-            if (hi > lo && std::abs(spanHeight(s, lo) - spanHeight(n, lo)) <= heightTolerance &&
-                std::abs(spanHeight(s, hi) - spanHeight(n, hi)) <= heightTolerance)
-                parts.emplace_back(lo, hi);
-        }
-        std::sort(parts.begin(), parts.end());
-        int reached = s.from;
-        for (const auto& [lo, hi] : parts) {
-            if (lo > reached + gapTolerance) break;
-            reached = std::max(reached, hi);
-        }
-        if (reached < s.to - gapTolerance) return false;
-    }
-    return true;
 }
 
 void indexGridOverhangs() {
@@ -1254,11 +1226,11 @@ void indexGridOverhangs() {
                 if (model.overhang[side].empty() || (model.closedSides & (1u << side))) continue;
                 const int d = worldSide(o, side);
                 const auto it = lines.find({o.pos.vx + step * dx[d], o.pos.vz + step * dz[d], (d + 2) & 3});
-                if (it != lines.end() && overhangCovered(worldSpans(o, side), it->second))
-                    item.roadEdges |= 1 << side;
+                if (it != lines.end())
+                    item.roadEdges |= Driver1::groundEdgeFlags(side, worldSpans(o, side), it->second);
             }
             // Off-grid pavement lies flush on the grid's own pavement strips; draw it behind them.
-            if (offGrid(o)) item.roadEdges |= cityGroundBehind;
+            if (offGrid(o)) item.roadEdges |= Driver1::groundBehind;
         }
 }
 
@@ -1943,6 +1915,11 @@ bool QuestBatchGround(const CELL_OBJECT& object, int index) {
     const int type = object.type;
     if (!QuestCityModel(type) || modelsInfo[type].groundModel < 0)
         return false;
+    // Driver 1 stores the joined edges on the city placement, including both
+    // faces of a garage slab. Leave it for addVisible even at close range.
+    // Submitting here would replace its mask with a Driver 2 road lookup.
+    if (IsDriver1City(GameLevel))
+        return true;
     auto& visible = meshes[modelsInfo[type].groundModel].visible;
     const int flags = object.yang + (localRoadEdges(object) << 12);
     visible.push_back({float(object.pos.vx), float(object.pos.vy), float(object.pos.vz), float(flags)});
