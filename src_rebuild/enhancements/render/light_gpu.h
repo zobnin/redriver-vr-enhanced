@@ -27,8 +27,20 @@ struct QuestEyeLights {
     float water[6][4]; // eye-to-world X/Z, deep colour and phase, sky and sun strength, sun X/Z and SEA page/CLUT, ocean coverage and eye height above sea
     float sunShadow[4][4]; // eye metres to near UV/depth; far UV offset, scale and inverse map size
     float sunCover[4]; // sun slope in UV, depth scale, and UV scale of the wall offset
-    float air[13][4]; // Horizon sectors, sun/shade tints, shared camera, sun axis and sky tint.
+    float air[15][4]; // 0..12 shared with scenery, 13..14 diffuse sun/shade on car paint.
     int count;
+
+    // Driver 1's cyan and yellow paints have two equally strong channels.
+    // A full warm sun or cool shade grade makes green dominate both. Keep
+    // the luminance and leave the full city colour in the sky and glints.
+    void setPaintTints(bool soften) {
+        for (int light = 0; light < 2; ++light) {
+            const float* tint = air[8 + light];
+            const float luma = .299f*tint[0] + .587f*tint[1] + .114f*tint[2];
+            for (int i = 0; i < 3; ++i)
+                air[13 + light][i] = soften ? .75f*luma + .25f*tint[i] : tint[i];
+        }
+    }
 };
 // Shared material variants for city geometry and the three PSX texture formats.
 enum class QuestMaterialLight { mixed, noStreetLamps, noSunShadows, noLocalLights, unlitEffects, sky, count };

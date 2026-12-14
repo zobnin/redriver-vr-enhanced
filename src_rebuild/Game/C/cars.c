@@ -36,7 +36,7 @@
 struct QuestPaintLighting
 {
 	const signed char (*normals)[4];	// eye-space normal of each shading slot, times 127
-	const u_short* colours;				// PSX lighting of each slot, as stored by ComputeCarLightingLevels
+	const u_short* colours;				// PSX lighting at night and in the garage, null for outdoor daylight
 	float fade;
 };
 
@@ -45,6 +45,11 @@ struct QuestPaintLighting
 static_assert(CarNormals::maxSlots <= 1024, "slot indices have 10 bits");
 
 namespace {
+bool UseDaylightPaint()
+{
+	return GameLevel != CITY_GARAGE && gTimeOfDay != TIME_NIGHT;
+}
+
 // Shading slots of a resident body: crease-aware corner normals when they could be
 // generated, otherwise the disc's own normals.
 struct BodyNormals {
@@ -546,6 +551,12 @@ static void SetCarCornerColours(POLY_GT3* prim, u_int indices, const SVECTOR* nl
 	u_int r0, r1, r2;
 #ifdef REDRIVER2_ENHANCED
 	const u_short* colours = pg->paint->colours;
+	if (!colours)
+	{
+		// Pass the current time/weather intensity through. The shader supplies the sun.
+		*(u_int*)&prim->r0 = *(u_int*)&prim->r1 = *(u_int*)&prim->r2 = pg->intensity;
+		return;
+	}
 	r0 = colours[CAR_SLOT(indices, 0)];
 	r1 = colours[CAR_SLOT(indices, 1)];
 	r2 = colours[CAR_SLOT(indices, 2)];
@@ -830,6 +841,13 @@ void ComputeCarLightingLevels(CAR_DATA* cp, char detail)
 	colour_matrix.m[0][0] = colour.vx;
 	colour_matrix.m[1][0] = colour.vy;
 	colour_matrix.m[2][0] = colour.vz;
+
+#ifdef REDRIVER2_ENHANCED
+	// The underbody still uses the matrices above. Avoid baking a second,
+	// fixed-direction light into the paint before sampling the city shadow map.
+	if (UseDaylightPaint())
+		return;
+#endif
 
 	orY = ABS(cp->st.n.orientation[1] - cp->ap.qy);
 	orW = ABS(cp->st.n.orientation[3] - cp->ap.qw);
@@ -1697,7 +1715,7 @@ static void DrawQuestCarPaint(CAR_MODEL* car, const CAR_DATA* cp, const MATRIX& 
 
 	QuestPaintLighting paint;
 	paint.normals = eyeNormals;
-	paint.colours = carSlotColour[cp->id];
+	paint.colours = UseDaylightPaint() ? nullptr : carSlotColour[cp->id];
 	paint.fade = GameLevel == CITY_GARAGE ? 0.f : fade;
 	plotNewCarModel(car, palette, &paint);
 }

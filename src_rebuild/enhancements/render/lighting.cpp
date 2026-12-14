@@ -461,6 +461,7 @@ void atmosphere(QuestEyeLights& eye, const VECTOR& centre) {
         const auto& r = inv_camera_matrix.m[i];
         eye.air[11][i] = (r[0]*float(sun.vx)+r[1]*float(sun.vy)+r[2]*float(sun.vz))/(ONE*length);
     }
+    eye.setPaintTints(IsDriver1City(city) && gTimeOfDay == TIME_DAY);
     eye.air[11][3] = night ? 0.f : clouds ? .32f : 1.f;
     eye.air[8][3] = p.start - (clouds ? 20.f : 0.f);
     eye.air[9][3] = (QuestHasCity() ? CityViewRadius(GameLevel) : questSceneryRadius * MAP_CELL_SIZE) / 256.f;

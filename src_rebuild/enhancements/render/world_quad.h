@@ -34,6 +34,7 @@ constexpr unsigned char questEffectQuadCode = 0xbb;
 constexpr unsigned char questBuildingQuadCode = 0xbc; // Same low bits and layout as an opaque POLY_FT4.
 constexpr unsigned char questGlassQuadCode = 0xbd;
 constexpr unsigned short questLensMarker = 0x8000; // Low byte holds the visible fraction of the lamp.
+constexpr unsigned short questPaintMarker = 0x8100; // Distant body with a flat normal and no gloss.
 constexpr unsigned short questUnlitMarker = 0xfffc; // Opaque world geometry unaffected by scene lighting.
 constexpr unsigned short questSunMarker = 0xfffd;
 constexpr unsigned short questSkyMarker = 0xfffe;

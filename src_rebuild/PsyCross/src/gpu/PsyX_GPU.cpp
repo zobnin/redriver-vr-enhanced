@@ -1634,6 +1634,11 @@ static int ProcessQuestWorldQuad(QuestWorldQuad* quad)
     unsigned char black[3]{};
     auto* endColour = lamp && !textured ? black : colour;
     MakeColourQuad(vertices, true, colour, colour, endColour, endColour);
+    if ((quad->tag.code == questWorldQuadCode || quad->tag.code == questActorFadeCode) &&
+        (quad->tag.pgxp_index & 0xff00) == questPaintMarker) {
+        // Zeroed normals select the face normal. The reflection has already faded out.
+        for (int i = 0; i < 4; ++i) vertices[i].bright = 3;
+    }
     const bool lens = (quad->tag.code == questWorldQuadCode || quad->tag.code == questActorFadeCode) &&
                       (quad->tag.pgxp_index & 0xff00) == questLensMarker;
     const unsigned opacity = quad->tag.pgxp_index & 255;

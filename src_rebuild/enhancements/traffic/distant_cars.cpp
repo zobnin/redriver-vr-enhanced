@@ -60,14 +60,14 @@ bool frontFacing(const Point& a, const Point& b, const Point& c) {
 // CPU backface rejection also keeps the cost proportional to the visible half of the body.
 void face(int owner, const Point& a, const Point& b, const Point& c, const Point& d, unsigned page,
           unsigned clut, unsigned ua, unsigned ub, unsigned uc, unsigned ud, int colour,
-          bool twoSided = false, bool lens = false) {
+          bool twoSided = false, unsigned short marker = 0) {
     if (std::max({a.z, b.z, c.z, d.z}) < 32)
         return;
     if (!twoSided && !frontFacing(a, b, c))
         return;
     auto& q = QuestAddWorldQuad(current->ot + std::clamp(int((a.z + b.z + c.z + d.z) / 32), 1, OTSIZE - 3));
     QuestSetCarShadowOwner(&q.tag, owner);
-    if (lens) q.tag.pgxp_index = questLensMarker | QuestAppearance::drawing;
+    if (marker) q.tag.pgxp_index = marker | QuestAppearance::drawing;
     q.points[0] = a;
     q.points[1] = b;
     q.points[2] = c;
@@ -406,6 +406,7 @@ void render(int model, int palette, const VECTOR_NOPAD& centre, const MATRIX& ma
         points[i] = view.point(cog.vx + scale * verts[i].vx, cog.vy + scale * verts[i].vy,
                                cog.vz + scale * verts[i].vz);
     const int ambient = std::clamp(int(combointensity & 255), 24, 128);
+    const bool daylightPaint = IsDriver1City(GameLevel) && gTimeOfDay == TIME_DAY;
     auto faces = [&](const CAR_POLY* list, int count, bool painted, bool textured) {
         for (int i = 0; i < count; ++i) {
             const auto& f = list[i];
@@ -435,7 +436,7 @@ void render(int model, int palette, const VECTOR_NOPAD& centre, const MATRIX& ma
             const int bodyLight = gTimeOfDay == TIME_NIGHT ? ambient / 4 : ambient;
             const int shade = textured ? (painted ? bodyLight : ambient / 2) : 6;
             face(owner, points[a], points[b], points[c], points[c], page, clut, ua, ub, uc, uc,
-                 shade * 0x010101);
+                 shade * 0x010101, false, painted && daylightPaint ? questPaintMarker : 0);
         }
     };
     faces(mesh.pB3, mesh.numB3, false, false);
@@ -468,7 +469,7 @@ void render(int model, int palette, const VECTOR_NOPAD& centre, const MATRIX& ma
                 // A small lens on the body is occluded naturally when viewed from the opposite end.
                 face(owner, view.point(x - lensWidth, y - lensHeight, z), view.point(x + lensWidth, y - lensHeight, z),
                      view.point(x - lensWidth, y + lensHeight, z), view.point(x + lensWidth, y + lensHeight, z), questFlatPage, 0, 0, 0, 0, 0,
-                     rear ? 0x11119c : 0xaed8ec, true, true);
+                     rear ? 0x11119c : 0xaed8ec, true, questLensMarker);
             }
         }
     }
@@ -529,7 +530,7 @@ bool QuestDrawBeaconLens(const CAR_DATA& car, float pulse, SVECTOR& lamp) {
     QuestAppearance::Draw appearance(opacity);
     const float w = 9.f * scale, h = 5.f * scale;
     face(car.id+1, {p.x-w,p.y-h,p.z}, {p.x+w,p.y-h,p.z}, {p.x-w,p.y+h,p.z}, {p.x+w,p.y+h,p.z},
-         questFlatPage, 0, 0, 0, 0, 0, colour, true, true);
+         questFlatPage, 0, 0, 0, 0, 0, colour, true, questLensMarker);
     return true;
 }
 

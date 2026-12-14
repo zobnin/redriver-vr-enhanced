@@ -1,6 +1,7 @@
 #include "game_host.h"
 #include "light_shader.h"
 #include "atmosphere_shader.h"
+#include "car_paint_shader.h"
 #include "performance_shader.h"
 #include "water_shader.h"
 #include "sky_reflection.h"
@@ -15,6 +16,7 @@
 #include "PsyX/util/timer.h"
 
 #include <assert.h>
+#include <iterator>
 #include <string.h>
 
 #ifdef _WIN32
@@ -709,23 +711,16 @@ GLint u_texelSizeLoc;
 	"#ifdef QUEST_SKY_PASS\n"\
 	"        fragColor = dither(shaded); return;\n"\
 	"#endif\n"\
-	"		if (v_paintStrength > 0.0) {\n"\
-	"			vec3 halfway = normalize(u_air[11].xyz - normalize(v_eyeMetres.xyz));\n"\
-	"			float h2 = clamp(dot(shadingNormal(), halfway), 0.0, 1.0);\n"\
-	"			h2 *= h2;\n"\
-	"			float h4 = h2 * h2;\n"\
-	"			float h8 = h4 * h4;\n"\
-	"			float h16 = h8 * h8;\n"\
-	"			shaded.rgb = skyInCarPaint(shaded.rgb, v_paintStrength); float gloss = (0.14 * h16 + 0.32 * h16*h16*h16) * v_paintStrength * u_water[3].w;\n"\
-	"			shaded.rgb += u_air[8].rgb * vec3(1.0, 0.94, 0.82) * gloss;\n"\
-	"		}\n"\
 	"		if (v_waterMaterial > .99) {\n"\
 	"			vec4 water = shadeWater(color.rgb);\n"\
 	"			shaded.rgb = water.rgb;\n"\
 	"			if (v_waterMaterial > 1.5) shaded.a = water.a;\n"\
 	"		}\n"\
 	"		if (v_eyeMetres.w >= .99 && u_air[9].w > 0.) {\n"\
-	"		    if (v_waterMaterial == 0.) shaded.rgb=outdoorLight(shaded.rgb,sunVisibility(true,v_carOwner));\n"\
+	"		    if (v_waterMaterial == 0.) {\n"\
+	"		        float shadow = sunVisibility(true,v_carOwner);\n"\
+	"		        shaded.rgb = v_texcoord.z > 2.5 ? carPaint(shaded.rgb,shadow) : outdoorLight(shaded.rgb,shadow);\n"\
+	"		    }\n"\
 	"		    shaded.rgb += localLighting(color.rgb);\n"\
 	"		    if (v_waterMaterial < 1.5) shaded.rgb=throughAir(shaded.rgb,airRay(v_eyeMetres.xyz));\n"\
 	"		}\n"\
@@ -733,6 +728,7 @@ GLint u_texelSizeLoc;
 	"	}\n"
 	
 static const char* gpu_shader_common = R"(
+	// z = 3 identifies paint even beyond the distance where its gloss fades to zero.
 	varying vec4 v_texcoord;
 	varying vec4 v_color;
 	varying vec4 v_page_clut;
@@ -800,7 +796,6 @@ const char* gpu_shader_32_rgba =
 	"		v_texcoord.xy += a_extra.xy * 0.5;\n"\
 	"		v_color = a_color;\n"\
 	"		v_color.xyz *= min(a_texcoord.z, 2.0);\n"\
-	"		v_texcoord.z = max(0.0, (a_texcoord.z - 3.0) / 252.0);\n"\
 	"		v_paintStrength = a_texcoord.z >= 3.0 ? a_extra.z / 127.0 : 0.0;\n"\
 	"		v_paintNormal = a_texcoord.z >= 3.0 ? a_normal.xyz : vec3(0.0);\n"\
 	"		v_page_clut.x = fract(page / 16.0) * 1024.0;\n"\
@@ -932,6 +927,7 @@ static ShaderID compileShader(const char* source, int isPsxShader, QuestMaterial
 		gpu_shader_common,
 		questAtmosphereDistance,
 		questAtmosphereFragment,
+		questCarPaintFragment,
 		questLightFragment,
 		benchmarkOverrides.c_str(),
 		questWaterFragment,
@@ -1122,7 +1118,7 @@ void QuestUploadLights(const QuestEyeLights& eye)
 		QuestSetLampUniforms(sh->lampUniforms, eye);
 		glUniform4fv(sh->lightBoundsLoc, 1, eye.bounds);
 		glUniform4fv(sh->waterLoc, 6, eye.water[0]);
-		glUniform4fv(sh->airLoc,13,eye.air[0]);
+		glUniform4fv(sh->airLoc, std::size(eye.air), eye.air[0]);
 		glUniform4fv(sh->sunTransformLoc, 4, eye.sunShadow[0]);
 		if (lit) {
 			glUniform2fv(sh->tileScaleLoc, 1, eye.tileScale);

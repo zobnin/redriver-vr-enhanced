@@ -6,6 +6,7 @@
 #include <vector>
 #include "driver2.h"
 #include "car_textures.h"
+#include "paint_palette.h"
 #include "credits.h"
 #include "C/cars.h"
 #include "story.h"
@@ -23,7 +24,8 @@ constexpr int garageCars[] = {8, Driver1::garageParkedModel};
 const int* cityBodies() {
     return GameLevel == CITY_GARAGE ? garageCars : bodies[GameLevel - CITY_MIAMI];
 }
-using Palette = std::array<u_short, 16>;
+using Driver1::Paint::Palette;
+using Driver1::Paint::component;
 struct Page {
     int id = -1;
     std::vector<u_short> pixels;
@@ -36,9 +38,6 @@ constexpr RECT16 bodyPageRects[] = {{0,256,64,256},{64,256,64,256},{128,256,64,2
 std::array<Page, std::size(bodyPageRects)> pages;
 std::vector<Palette> palettes;
 
-int component(int word, int channel) {
-    return (word >> (5 * channel)) & 31;
-}
 int brightness(int word) {
     return 3 * component(word, 0) + 6 * component(word, 1) + component(word, 2);
 }
@@ -50,35 +49,6 @@ std::array<int, 16> byBrightness(const Palette& palette) {
     std::stable_sort(order.begin(), order.end(),
                      [&](int a, int b) { return brightness(palette[a]) < brightness(palette[b]); });
     return order;
-}
-
-// Match paint shades to the bonnet. Chrome, glass, tyres and contrasting
-// lights keep their original entries. Use the city's own civilian paint ramps.
-Palette repaint(const Palette& original, const Palette& bonnet, const Palette& target) {
-    Palette result = original;
-    for (auto& word : result) {
-        if (!(word & 0x7fff)) continue;
-        int best = -1, error = 33;
-        for (int i = 0; i < 16; ++i) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c) {
-                int diff = component(word, c) - component(bonnet[i], c);
-                d += diff * diff;
-            }
-            if (d < error) {
-                error = d;
-                best = i;
-            }
-        }
-        if (best < 0) continue;
-        int colour = word & 0x8000;
-        for (int c = 0; c < 3; ++c)
-            colour |=
-                std::clamp(component(target[best], c) + component(word, c) - component(bonnet[best], c), 0, 31)
-                << (5 * c);
-        word = colour ? colour : 0x8000;
-    }
-    return result;
 }
 
 u_short addPalette(const Palette& p) {
@@ -134,22 +104,10 @@ unsigned roofPaintSlots(const char* name) {
 Palette panelPaint(const Palette& panel, const Palette& source, const Palette& paint, unsigned slots = 0xffff) {
     const auto from = byBrightness(source), to = byBrightness(panel);
     Palette target = panel;
-    const auto peak = [](int word) {
-        return std::max({component(word, 0), component(word, 1), component(word, 2)});
-    };
     for (int i = 0; i < 16; ++i) {
         const int donor = from[i], slot = to[i];
         if (!(slots & (1u << slot))) continue;
-        const int shade = peak(panel[slot]), reference = peak(source[donor]);
-        if (!shade || !reference || !paint[donor]) continue;
-        // Some cities use a nearly black civilian base (New York's bonnet is 1–6 out of 31).
-        // When both the detailed panel and the new paint are brighter than that base,
-        // use the brighter of their two shades as the limit. Scale RGB together to keep the hue.
-        const int divisor = std::max(reference, std::min(shade, peak(paint[donor])));
-        int word = panel[slot] & 0x8000;
-        for (int c = 0; c < 3; ++c)
-            word |= ((shade * component(paint[donor], c) + divisor / 2) / divisor) << (5 * c);
-        target[slot] = word ? word : 0x8000;
+        target[slot] = Driver1::Paint::shadePaint(panel[slot], source[donor], paint[donor]);
     }
     return target;
 }
@@ -190,7 +148,7 @@ void setPaint(int pair) {
                 if (roofSlots) {
                     colours = panelPaint(p->base[i], roof ? roofSource : source, roofPaint, roofSlots);
                 } else {
-                    colours = repaint(p->base[i], *bonnet, target);
+                    colours = Driver1::Paint::repaint(p->base[i], *bonnet, target);
                 }
                 civ_clut[GetCarPalIndex(p->id)][i][variant] = addPalette(colours);
             }
