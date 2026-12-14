@@ -1,5 +1,6 @@
 #include "driver2.h"
 #include "C/pad.h"
+#include "driver1/runtime/garage.h"
 #include "driver1/runtime/vehicle_physics.h"
 #include <array>
 #include <cstdio>
@@ -18,6 +19,23 @@ int main() {
         return false;
     };
     bool ok = check(0, nullptr, 0) && check(CAR_PAD_ACCEL, nullptr, 7200);
+    // The wheel sample can still qualify when the body has slowed below the
+    // threshold on the first tick of a spin. Later ticks only require yaw.
+    int frames = 0;
+    player.hd.wheel_speed = -100 * ONE;
+    ok &= !D1Garage_Reverse180(player, 201, frames) && frames == 0;
+    player.hd.wheel_speed = -101 * ONE;
+    ok &= !D1Garage_Reverse180(player, 200, frames) && frames == 0;
+    ok &= !D1Garage_Reverse180(player, 201, frames) && frames == 1;
+    ok &= !D1Garage_Reverse180(player, 200, frames) && frames == 0;
+    player.hd.wheel_speed = 101 * ONE;
+    ok &= !D1Garage_Reverse180(player, 201, frames) && frames == 0;
+    player.hd.wheel_speed = -103 * ONE;
+    player.st.n.linearVelocity[2] = -100 * ONE;
+    ok &= !D1Garage_Reverse180(player, 203, frames) && frames == 1;
+    player.hd.wheel_speed = player.st.n.linearVelocity[2] = 0;
+    for (int tick = 2; tick <= 20; ++tick) ok &= !D1Garage_Reverse180(player, 201, frames);
+    ok &= D1Garage_Reverse180(player, 201, frames) && frames == 21;
     ok &= Driver1::stoppingPad(123) == (CAR_PAD_BRAKE | CAR_PAD_HANDBRAKE);
     ok &= Driver1::stoppingPad(-123) == (CAR_PAD_ACCEL | CAR_PAD_HANDBRAKE);
     ok &= Driver1::stoppingPad(0) == CAR_PAD_HANDBRAKE;

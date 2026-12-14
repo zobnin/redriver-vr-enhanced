@@ -83,7 +83,7 @@ static struct {
     char done[D1GARAGE_TASKS];
     int carSlot[D1GARAGE_CARS], carDamage[D1GARAGE_CARS], playerDamage;
     int zone, history[D1GARAGE_HISTORY];
-    int spin180, spin360, reverseArmed, reverseFrames, fastFrames, braking, brakeFrames;
+    int spin180, spin360, reverseFrames, fastFrames, braking, brakeFrames;
 } sTest;
 
 // signed immediate of the instruction at ofs, or 0x7fffffff when the opcode is not the expected one
@@ -288,15 +288,7 @@ static void CheckManoeuvres(CAR_DATA* cp, int hit) {
 
     if (sTest.spin360 > 35) sTest.done[TASK_360] = 1;
 
-    // reverse 180: the spin starts while reversing fast
-    if (speed < 0 && absSpeed >= 101) sTest.reverseArmed = 1;
-
-    if (yaw > 200 && sTest.reverseArmed) {
-        if (++sTest.reverseFrames > 20) sTest.done[TASK_REVERSE_180] = 1;
-    } else {
-        sTest.reverseArmed = 0;
-        sTest.reverseFrames = 0;
-    }
+    if (D1Garage_Reverse180(*cp, yaw, sTest.reverseFrames)) sTest.done[TASK_REVERSE_180] = 1;
 
     // speed: a few frames at top speed, then slow again
     if (speed > 180) sTest.fastFrames++;

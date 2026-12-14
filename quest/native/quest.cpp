@@ -43,7 +43,7 @@ PanelAnchor menuAnchor;
 XrTime localSpaceChange{};
 XrActionSet controls{};
 XrAction steering{}, throttle{}, brake{}, changeView{}, menuButton{}, pauseButton{}, stickY{}, horn{}, enterExit{}, haptics[2]{};
-XrAction wheelspin{}, handbrake{};
+XrAction wheelspin{}, handbrake{}, fastSteer{};
 XrAction footTurn{}, lookBack{}, confirmAction{};
 int trackedYaw{};
 XrSessionState state{};
@@ -141,6 +141,7 @@ bool createControls() {
     snprintf(info.localizedActionSetName, sizeof(info.localizedActionSetName), "Driving");
     if (!XR_OK(xrCreateActionSet(instance, &info, &controls)) ||
         !createAction("steer", XR_ACTION_TYPE_FLOAT_INPUT, steering) ||
+        !createAction("fast_steer", XR_ACTION_TYPE_BOOLEAN_INPUT, fastSteer) ||
         !createAction("accelerate", XR_ACTION_TYPE_FLOAT_INPUT, throttle) ||
         !createAction("brake", XR_ACTION_TYPE_FLOAT_INPUT, brake) ||
         !createAction("change_view", XR_ACTION_TYPE_BOOLEAN_INPUT, changeView) ||
@@ -159,6 +160,7 @@ bool createControls() {
 
     const struct { XrAction action; const char* path; } touch[] = {
         {steering, "/user/hand/left/input/thumbstick/x"},
+        {fastSteer, "/user/hand/left/input/thumbstick/click"},
         {stickY, "/user/hand/left/input/thumbstick/y"},
         {footTurn, "/user/hand/right/input/thumbstick/x"},
         {lookBack, "/user/hand/right/input/thumbstick/y"},
@@ -408,6 +410,7 @@ void simulate(XrTime time, GameMenuKey* frontKey) {
     }
     DriveInput input;
     input.steer = steer;
+    input.fastSteer = held(fastSteer);
     input.forward = y;
     input.turn = value(footTurn);
     input.headYaw = seat ? trackedYaw : 0;

@@ -24,6 +24,8 @@ For a slope or landing, check the ground source as well as the spring. Driver 1 
 
 Digital steering uses the same wheel-angle increments in both games. A turn can still diverge with identical input because the axle positions, tyre forces and torque rounding change the next pose. Gear selection also feeds back into thrust through `changingGear`. [Pad handling](../src_rebuild/Game/C/handling.c) · [Driver 1 thrust](../src_rebuild/driver1/runtime/controls.cpp) · [Gear tables](../src_rebuild/Game/C/gamesnd.c)
 
+Both PlayStation games sample the horizontal stick axis as a byte centred on 128. The live input uses the same seven levels on either side of centre as the controller recording. With the D-pad released, the game also centres the wheels by up to 64 angle units each tick. Full stick deflection gives −228 or +224 units (about 20°). Holding Fast Steer changes the curve and gives ±452 units (about 40°). The 352-unit limit applies to normal digital steering. [Pad sampling](../src_rebuild/Game/C/replays.c) · [Steering tests](../tests/replay_pad_test.cpp)
+
 When a script disables player input, the stop command can take effect while the car is still moving. Driver 1 holds the handbrake, adds the brake while the wheels roll forwards and applies the accelerator while they roll backwards. Near rest, grip from the loaded rear tyres can cancel horizontal motion and yaw. If the available grip is insufficient, the car can still slide. Driver 2 applies the brake above a forward wheel speed of `0x9000` and the handbrake otherwise. [Stop command](../src_rebuild/Game/C/handling.c) · [Parking friction](../src_rebuild/driver1/runtime/controls.cpp) · [Stationary and sliding cases](../tests/driver1_controls_test.cpp)
 
 ## Police pursuit

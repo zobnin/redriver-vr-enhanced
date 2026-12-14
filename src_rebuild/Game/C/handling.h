@@ -33,6 +33,7 @@ extern void InitialiseCarHandling(); // 0x00056A6C
 extern void CheckCarToCarCollisions(); // 0x000556E0
 
 extern unsigned StoppedCarPad(const CAR_DATA* car);
+void ApplyCarSteering(CAR_DATA* cp, unsigned pad, int steer, bool analogue);
 extern void ProcessCarPad(CAR_DATA *cp, u_int pad, char PadSteer, char use_analogue); // 0x00055A9C
 
 extern void InitSkidding(); // 0x00056CB8

@@ -6,7 +6,11 @@ The standalone OpenXR port opens Driver 2’s original main menu from the game d
 
 Sit facing forward when the city loads. Turn or lean to look around, steer with the left Touch thumbstick, squeeze the right trigger to accelerate and the left trigger to brake or reverse. Both pedals respond to how far you squeeze. A new profile starts in chase view. The game remembers your last driving view for the next ride. Press **B on the right Touch controller** to cycle through chase, bumper and driver-seat views. From the driver seat you can see your car’s bonnet through its original windscreen opening. Lean to look around a pillar or turn your head to look through a side window. While driving, hold the **right thumbstick** left or right to look to that side, or down to look behind. Release it to face forward. Press **Y on the left Touch controller** to sound the horn. You can look around in every view.
 
+Press and hold the **left thumbstick** while tilting it sideways for **Fast Steer** in either game. At full tilt the front wheels turn about 40° with Fast Steer and 20° with normal steering.
+
 Hold the **left grip** for a burnout in either game. In the Driver 1 garage, wait for the timer to start, then hold the left grip from a stop until **Burnout** turns green. The car accelerates on its own. The **right grip** applies the handbrake and takes priority if you squeeze both grips.
+
+For **Reverse 180**, leave room behind the car and reverse straight back at full trigger for about two seconds. Turn the stick fully left or right, then release the trigger just after the car starts to turn. Keep steering through the spin and leave the handbrake off.
 
 Each game uses its own vehicle handling. ReactPhysics3D simulates loose street furniture against cars, nearby buildings, the road and other dislodged objects. A knocked-over prop stays where it settles for the rest of the ride and can be hit again.
 

@@ -573,7 +573,6 @@ int QuestPlayTannerPad(int stream, u_int *pad, char *steer, char *type)
 // [D] [T]
 void cjpRecord(int stream, u_int *ppad, char *psteer, char *ptype)
 {
-	int tmp;
 	int t1;
 	u_int t0;
 
@@ -581,27 +580,16 @@ void cjpRecord(int stream, u_int *ppad, char *psteer, char *ptype)
 	{
 		RecordWaypoint();
 
-		if ((*ptype & 4U) == 0) 
-		{
+		// Both PS1 games feed this quantized sample back into live driving
+		// (US Driver 0x5c0ec, Driver 2 0x1abd0). Code 8 is analogue centre.
+		if ((*ptype & 4U) == 0)
 			t1 = 0;
-		}
-		else 
-		{
-			if (*psteer < -45) 
-			{
-				tmp = -45 - *psteer >> 0x1f;	// [A] still need to figure out this
-				t1 = (((-45 - *psteer) / 6 + tmp >> 1) - tmp) + 1;
-			}
-			else if (*psteer < 46)
-			{
-				t1 = 8;
-			}
-			else
-			{
-				tmp = *psteer - 45 >> 0x1f;	// [A] still need to figure out this
-				t1 = (((*psteer - 45) / 6 + tmp >> 1) - tmp) + 9;
-			}
-		}
+		else if (*psteer < -45)
+			t1 = 1 + (-45 - *psteer) / 12;
+		else if (*psteer > 45)
+			t1 = 9 + (*psteer - 45) / 12;
+		else
+			t1 = 8;
 
 		t0 = (t1 & 0xF) << 8 | *ppad & 0xF0FC;
 #ifdef REDRIVER2_ENHANCED
@@ -637,8 +625,14 @@ void cjpRecord(int stream, u_int *ppad, char *psteer, char *ptype)
 #ifdef REDRIVER2_ENHANCED
 		if (*ppad & QuestFoot::live)
 			return;
+		// Partial-pedal samples use the L1 bit for pressure. Keep the held
+		// Fast Steer button on the live pad even when a trigger is partway down.
+		const unsigned fastSteer = *ppad & CAR_PAD_FASTSTEER;
 #endif
 		DecodeReplayPad(t0, ppad, psteer, ptype, false);
+#ifdef REDRIVER2_ENHANCED
+		*ppad |= fastSteer;
+#endif
 	}
 }
 

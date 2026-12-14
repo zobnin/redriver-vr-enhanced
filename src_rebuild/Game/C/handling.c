@@ -1108,11 +1108,55 @@ unsigned StoppedCarPad(const CAR_DATA* car)
     return car->hd.wheel_speed > 0x9000 ? CAR_PAD_BRAKE : CAR_PAD_HANDBRAKE;
 }
 
+void ApplyCarSteering(CAR_DATA* cp, unsigned pad, int steer, bool analogue)
+{
+	if (cp->hd.autoBrake > 90)
+		cp->hd.autoBrake = 90;
+
+	const bool fast = (pad & CAR_PAD_FASTSTEER) != 0;
+	if (analogue)
+	{
+		// US PS1 Driver 0x200c8 and Driver 2 0x55a70. Truncate at both
+		// divisions, then round down to a multiple of four, including on the left.
+		const int divisor = fast ? 60 : 80;
+		const int angle = steer * (steer * steer / divisor) / divisor;
+		cp->wheel_angle = angle & ~3;
+		if (angle >= -270 && angle <= 270)
+			cp->hd.autoBrake = 0;
+		else
+			cp->hd.autoBrake++;
+	}
+	else
+	{
+		const int step = fast ? 64 : 32;
+		const int limit = fast ? 511 : 352;
+		if (pad & CAR_PAD_RIGHT)
+			cp->wheel_angle = MIN(cp->wheel_angle + step, limit);
+		if (pad & CAR_PAD_LEFT)
+			cp->wheel_angle = MAX(cp->wheel_angle - step, -limit);
+
+		if (pad & (CAR_PAD_LEFT | CAR_PAD_RIGHT))
+			cp->hd.autoBrake++;
+		else
+			cp->hd.autoBrake = 0;
+	}
+
+	// center steering
+	if ((pad & (CAR_PAD_LEFT | CAR_PAD_RIGHT)) == 0)
+	{
+		if (cp->wheel_angle < -64)
+			cp->wheel_angle += 64;
+		else if (cp->wheel_angle < 65)
+			cp->wheel_angle = 0;
+		else
+			cp->wheel_angle -= 64;
+	}
+}
+
 void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 {
 	int player_id;
 	int int_steer;
-	int analog_angle;
 	PED_MODEL_TYPES whoExit;
 	const bool d1 = IsDriver1City(GameLevel);
 
@@ -1162,9 +1206,6 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 		}
 	}
 
-	if (cp->hd.autoBrake > 90)
-		cp->hd.autoBrake = 90;
-
 	// handle burnouts or handbrake
 	if (pad & CAR_PAD_HANDBRAKE)
 	{
@@ -1187,86 +1228,7 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 		}
 	}
 
-	// handle steering
-	if (use_analogue == 0)
-	{
-		if (pad & CAR_PAD_FASTSTEER)
-		{
-			// fast steer
-			if (pad & CAR_PAD_RIGHT)
-			{
-				cp->wheel_angle += 64;
-
-				if (cp->wheel_angle > 511)
-					cp->wheel_angle = 511;
-			}
-
-			if (pad & CAR_PAD_LEFT)
-			{
-				cp->wheel_angle -= 64;
-
-				if (cp->wheel_angle < -511)
-					cp->wheel_angle = -511;
-			}
-		}
-		else
-		{
-			// regular steer
-			if (pad & CAR_PAD_RIGHT)
-			{
-				cp->wheel_angle += 32;
-
-				if (cp->wheel_angle > 352)
-					cp->wheel_angle = 352;
-			}
-
-			if (pad & CAR_PAD_LEFT)
-			{
-				cp->wheel_angle -= 32;
-
-				if (cp->wheel_angle < -352)
-					cp->wheel_angle = -352;
-			}
-		}
-
-		if (pad & (CAR_PAD_LEFT | CAR_PAD_RIGHT))
-			cp->hd.autoBrake++;
-		else
-			cp->hd.autoBrake = 0;
-	}
-	else
-	{
-		if (pad & CAR_PAD_FASTSTEER)
-		{
-			int_steer *= (int_steer * int_steer) / 60;
-			analog_angle = ((long long)int_steer * 0x88888889) >> 32;		// int_steer * 0.6
-		}
-		else
-		{
-			int_steer *= (int_steer * int_steer) / 80;
-			analog_angle = ((long long)int_steer * 0x66666667) >> 32;		// int_steer * 0.4
-		}
-
-		analog_angle = (analog_angle >> 5) - (int_steer >> 0x1f);
-
-		cp->wheel_angle = analog_angle & 0xfffc;
-
-		if (analog_angle + 270U < 541)
-			cp->hd.autoBrake = 0;
-		else
-			cp->hd.autoBrake++;
-	}
-
-	// center steering
-	if ((pad & (CAR_PAD_LEFT | CAR_PAD_RIGHT)) == 0)
-	{
-		if (cp->wheel_angle < -64)
-			cp->wheel_angle += 64;
-		else if (cp->wheel_angle < 65)
-			cp->wheel_angle = 0;
-		else
-			cp->wheel_angle -= 64;
-	}
+	ApplyCarSteering(cp, pad, int_steer, use_analogue != 0);
 
 	cp->thrust = 0;
 

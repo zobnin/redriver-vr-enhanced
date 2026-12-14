@@ -41,8 +41,8 @@ if(BUILD_TESTING)
     endfunction()
     engine_test(road_query "${src}/Game/C/road_query.c")
     add_test(NAME road_query COMMAND road_query_test)
-    engine_test(replay_pad "${src}/Game/C/replays.c")
-    # Link just the pad recorder and player, without the replay file and mission loaders.
+    engine_test(replay_pad "${src}/Game/C/replays.c" "${src}/Game/C/handling.c")
+    # Link the pad recorder, playback and steering without the mission and physics dependencies.
     target_compile_options(replay_pad_test PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(replay_pad_test PRIVATE -Wl,--gc-sections)
     add_test(NAME replay_pad COMMAND replay_pad_test)

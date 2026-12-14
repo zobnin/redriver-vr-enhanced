@@ -453,6 +453,7 @@ void DriveTick(const DriveInput& input) {
         const int braking = QuestPedals::quantize(input.brake);
         pad.pedalPressure = braking ? braking : QuestPedals::quantize(input.gas);
         if (pad.pedalPressure) buttons |= braking ? CAR_PAD_BRAKE : CAR_PAD_ACCEL;
+        if (input.fastSteer) buttons |= CAR_PAD_FASTSTEER;
         if (horn) buttons |= MPAD_R1;
         if (input.handbrake) buttons |= CAR_PAD_HANDBRAKE;
         else if (input.wheelspin) buttons |= CAR_PAD_WHEELSPIN;
@@ -483,7 +484,8 @@ void DriveTick(const DriveInput& input) {
         padd = replayPad;
         pad.mapped = pad.mapnew = 0;
     }
-    pad.mapanalog[2] = static_cast<char>(input.steer * 127);
+    // DualShock reads an unsigned byte centred at 128. SDL supplies (byte - 128) / 128.
+    pad.mapanalog[2] = static_cast<char>(std::clamp(std::lround(input.steer * 128.f), -128L, 127L));
     pad.mapanalog[3] = onFoot ? static_cast<char>(-input.forward * 127) : 0;
     if (Driver1::Credits::active()) Driver1::Credits::step(pad);
     pad_connected = 1;
