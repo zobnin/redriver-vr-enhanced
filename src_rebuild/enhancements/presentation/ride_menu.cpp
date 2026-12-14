@@ -2,6 +2,7 @@
 #include "drive.h"
 #include "game_host.h"
 #include "ride_menu.h"
+#include "cabin_test.h"
 #include "driver1/runtime/credits.h"
 #include "pass.h"
 #include "performance.h"
@@ -38,7 +39,7 @@ namespace {
 enum class MenuState { closed, choosing, paused, result, loading };
 enum class Destination { selectedRide, retry, frontend };
 Destination destination;
-bool completed, gallery;
+bool completed, gallery, cabinTest;
 enum MenuItem {
     cityRow, timeRow, weatherRow, spawnRow, policeRow, mainMenuRow, facadesRow,
     restartRow, resetDamageRow, depleteTargetRow, resetFelonyRow, resetTimerRow, fpsRow
@@ -47,7 +48,9 @@ MenuState state = MenuState::closed;
 PAUSEMODE nativeMenuMode = PAUSEMODE_PAUSE;
 constexpr const char* cities[] = {"Chicago", "Havana", "Las Vegas", "Rio de Janeiro"};
 constexpr int galleryCity = CITY_COUNT;
-constexpr int rideCities[] = {CITY_MIAMI, CITY_FRISCO, CITY_LA, CITY_NEWYORK, CITY_NEWCASTLE, 0, 1, 2, 3, galleryCity};
+constexpr int cabinCity = galleryCity + 1;
+constexpr int rideCities[] = {CITY_MIAMI, CITY_FRISCO, CITY_LA, CITY_NEWYORK, CITY_NEWCASTLE, 0, 1, 2, 3, cabinCity, galleryCity};
+constexpr const char* bayNames[CabinTest::bays] = {"Bay 1", "Bay 2", "Bay 3", "Bay 4 - Police", "Bay 5 - Van", "Bay 6 - Bus"};
 int returnCity, returnTime, returnWeather;
 constexpr const char* times[] = {"Dawn", "Day", "Dusk", "Night"};
 constexpr const char* weatherNames[] = {"Clear", "Rain", "Wet"};
@@ -151,6 +154,7 @@ int selectedRideTime() { return Driver1NightOnlyCity(city) ? TIME_NIGHT : timeOf
 
 bool rideSettingAvailable(MenuItem item) {
     if (city == galleryCity) return item == cityRow || item == mainMenuRow || item == facadesRow || item == fpsRow;
+    if (city == cabinCity && item == policeRow) return false;
     if (item == timeRow) return !Driver1NightOnlyCity(city);
     if (item == spawnRow) return !IsDriver1City(city);
     return true;
@@ -158,6 +162,7 @@ bool rideSettingAvailable(MenuItem item) {
 
 const char* rideSetting(MenuItem row) {
     if (row == cityRow) {
+        if (city == cabinCity) return "Cabin Test";
         if (IsDriver1City(city)) return Driver1::cities[city - CITY_MIAMI].name;
         return city == galleryCity ? "Pedestrian Gallery" : cities[city];
     }
@@ -165,8 +170,8 @@ const char* rideSetting(MenuItem row) {
     switch (row) {
         case timeRow: return times[selectedRideTime()];
         case weatherRow: return weatherNames[selectedWeather];
-        case spawnRow: return spawnNames[selectedSpawn];
-        case policeRow: return onOff[selectedPolice];
+        case spawnRow: return city == cabinCity ? bayNames[selectedSpawn] : spawnNames[selectedSpawn];
+        case policeRow: return onOff[city != cabinCity && selectedPolice];
         default: return "";
     }
 }
@@ -192,6 +197,10 @@ void rectangle(int x, int y, int w, int h, int r, int g, int b) {
 }
 
 bool QuestInPedGallery() { return gallery; }
+int CabinTest::startBay() { return rideSpawn; }
+bool CabinTest::active() {
+    return cabinTest && !gallery && GameType == GAME_TAKEADRIVE && GameLevel == CabinTest::city && !gLoadedReplay;
+}
 
 static void startPedGallery() {
     gallery = true;
@@ -226,7 +235,7 @@ bool QuestMapPanelOpaque() {
 void QuestApplyRideSpawn(int& x, int& z, int& heading) {
     if (Driver1::Credits::active()) { Driver1::Credits::applySpawn(x, z, heading); return; }
     if (QuestBenchmarkActive()) { QuestBenchmarkSpawn(x, z, heading); return; }
-    if (GameType != GAME_TAKEADRIVE || gLoadedReplay || !rideSpawn || unsigned(GameLevel) >= 4)
+    if (CabinTest::active() || GameType != GAME_TAKEADRIVE || gLoadedReplay || !rideSpawn || unsigned(GameLevel) >= 4)
         return;
     // Westbound through the demo block, with the storefronts on the right.
     constexpr Spawn facadeBlock{-64300, -38912, 3072};
@@ -239,9 +248,10 @@ void QuestApplyRideSpawn(int& x, int& z, int& heading) {
 bool QuestRideRequested() {
     return state == MenuState::loading;
 }
-void QuestDefaultRideSpawn() { rideSpawn = 0; }
+void QuestDefaultRideSpawn() { cabinTest = false; rideSpawn = 0; }
 bool QuestRidePoliceEnabled() {
-    return !Driver1::Credits::active() && !QuestBenchmarkActive() && (GameType != GAME_TAKEADRIVE || QuestRecordedPolice(ridePolice));
+    if (CabinTest::active() || Driver1::Credits::active() || QuestBenchmarkActive()) return false;
+    return GameType != GAME_TAKEADRIVE || QuestRecordedPolice(ridePolice);
 }
 
 const char* QuestPrepareRide(int level, bool night) {
@@ -295,7 +305,7 @@ bool QuestUpdateRideMenu(bool toggle, bool confirm, float x, float y) {
             if (GameType == GAME_MISSION &&
                 (!Mission.active || Mission.gameover_delay >= 0 || NoPlayerControl || gInGameCutsceneActive))
                 return false;
-            city = returnCity = GameLevel;
+            city = returnCity = CabinTest::active() ? cabinCity : GameLevel;
             timeOfDay = returnTime = gTimeOfDay;
             selectedWeather = returnWeather = unsigned(gWeather) <= WEATHER_WET ? gWeather : WEATHER_NONE;
             selectedPolice = ridePolice;
@@ -344,7 +354,7 @@ bool QuestUpdateRideMenu(bool toggle, bool confirm, float x, float y) {
             destination = Destination::frontend;
         else {
             menuMessage = city == galleryCity ? (FileExists(LevelFiles[0]) ? nullptr : "Chicago character data unavailable")
-                                           : QuestPrepareRide(city, selectedRideTime() >= TIME_DUSK);
+                                           : QuestPrepareRide(city == cabinCity ? CabinTest::city : city, selectedRideTime() >= TIME_DUSK);
             if (menuMessage) return true;
             destination = Destination::selectedRide;
         }
@@ -373,6 +383,7 @@ bool QuestUpdateRideMenu(bool toggle, bool confirm, float x, float y) {
     } else if (item == policeRow) {
         selectedPolice = !selectedPolice;
     } else if (item == cityRow) {
+        const bool leavingTest = city == cabinCity;
         const int count = std::size(rideCities);
         int index = std::find(std::begin(rideCities), std::end(rideCities), city) - std::begin(rideCities);
         const int step = x > 0 ? 1 : count - 1;
@@ -380,10 +391,11 @@ bool QuestUpdateRideMenu(bool toggle, bool confirm, float x, float y) {
             index = (index + step) % count;
             city = rideCities[index];
         } while (IsDriver1City(city) && !FileExists(CityLevelFile(city)));
-        if (IsDriver1City(city) || (city != 0 && selectedSpawn == facadeSpawn)) selectedSpawn = 0;
+        if (leavingTest || city == cabinCity || IsDriver1City(city) || (city != 0 && selectedSpawn == facadeSpawn)) selectedSpawn = 0;
     } else {
         int& choice = item == timeRow ? timeOfDay : selectedSpawn;
-        const int count = item == timeRow ? std::size(times) : city == 0 ? facadeSpawn + 1 : facadeSpawn;
+        const int count = item == timeRow ? std::size(times) : city == cabinCity ? CabinTest::bays :
+                          city == 0 ? facadeSpawn + 1 : facadeSpawn;
         choice = (choice + (x > 0 ? 1 : count - 1)) % count;
     }
     return true;
@@ -456,6 +468,7 @@ void QuestStartSelectedRide() {
     gHaveStoredData = 0;
     if (destination == Destination::frontend) {
         gallery = false;
+        QuestDefaultRideSpawn();
         lead_car = NoPlayerControl = 0;
         SetState(STATE_INITFRONTEND);
         return;
@@ -466,10 +479,11 @@ void QuestStartSelectedRide() {
             return;
         }
         gallery = false;
+        cabinTest = city == cabinCity;
         rideSpawn = selectedSpawn;
-        ridePolice = selectedPolice;
+        if (!cabinTest) ridePolice = selectedPolice;
         GameType = GAME_TAKEADRIVE;
-        GameLevel = city;
+        GameLevel = cabinTest ? CabinTest::city : city;
         wantedTimeOfDay = selectedRideTime();
         gWantNight = wantedTimeOfDay >= TIME_DUSK;
         gSubGameNumber = 0;
@@ -516,7 +530,7 @@ void QuestDrawRideMenu() {
         const bool selected = row == selectedRow;
         SetTextColour(128, selected ? 122 : 112, selected ? 78 : 108);
         const auto& option = page.options[row];
-        PrintString(option.label, 46, y);
+        PrintString(ride && city == cabinCity && option.item == spawnRow ? "Start car" : option.label, 46, y);
         if (option.item == fpsRow) {
             PrintStringRightAligned(onOff[EnhancementEnabled(Enhancement::fps)], 262, y);
         } else if (GameType == GAME_MISSION) {

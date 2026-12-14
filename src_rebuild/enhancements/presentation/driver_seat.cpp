@@ -62,10 +62,19 @@ struct WindowCorner {
     float alongFirst, alongSecond;
 };
 constexpr int cornerSegments=8, mirrorVertices=4*(cornerSegments+1);
-struct MirrorVertex { Point face,glass,normal; };
+struct MirrorProfile {
+    float width, height; // Outside dimensions in metres, including the frame.
+    float sampleHalfWidth, curvature; // Reflection profile relative to the car's half-width.
+};
+constexpr MirrorProfile wingMirror{.145f,.090f,.117f,.50f};
+// A 7 x 16 inch truck mirror. The taller glass needs less magnification
+// of the sample offsets to fit the vertical extent of the rear camera.
+constexpr MirrorProfile truckMirror{.178f,.406f,.056f,.20f};
+constexpr MirrorProfile interiorMirror{.230f,.064f,.146f,.52f};
+struct MirrorVertex { Point face,glass,sample,normal; };
 struct Mirror {
     Point mount{}, centre{}, normal{};
-    float halfW{}, halfH{}, curvature{}, radius{};
+    float radius{}, bevel{};
     Point across{},down{};
     std::array<MirrorVertex,mirrorVertices> rim{};
     DR_PSYX_TEX bind{}, reset{};
@@ -264,26 +273,32 @@ void mirrorTexture(DR_PSYX_TEX& packet,unsigned id) {
     addPrim(current->ot+1,&packet);
 }
 
-void buildMirror(Mirror& mirror, float bodyWidth) {
+void buildMirror(Mirror& mirror, MirrorProfile profile, float metre, float halfWidth) {
+    const float halfW=profile.width*metre*.5f, halfH=profile.height*metre*.5f;
     const Point across=unit(cross({0,1,0},mirror.normal)), down=cross(mirror.normal,across);
-    mirror.radius=std::hypot(mirror.halfW,mirror.halfH);
+    mirror.radius=std::hypot(halfW,halfH);
     mirror.across=across; mirror.down=down;
-    const float radius=mirror.halfH*.62f, bevel=bodyWidth*.009f;
+    const float radius=std::min(halfW,halfH)*.62f;
+    mirror.bevel=.004f*metre;
+    // Scale both axes equally so changing the glass shape preserves proportions.
+    const float sampleScale=profile.sampleHalfWidth*halfWidth/(halfW-mirror.bevel);
+    const float curvature=profile.curvature/halfWidth;
     for (int i=0;i<mirrorVertices;++i) {
         const int corner=i/(cornerSegments+1);
         const float angle=(corner+float(i%(cornerSegments+1))/cornerSegments)*1.57079633f;
         const Point radial=across*std::cos(angle)+down*std::sin(angle);
-        const float u=(corner==0 || corner==3 ? 1 : -1)*(mirror.halfW-radius);
-        const float v=(corner<2 ? 1 : -1)*(mirror.halfH-radius);
-        const Point face=mirror.centre+across*u+down*v+radial*radius;
-        const Point glass=face-radial*bevel;
-        mirror.rim[i]={face,glass,
-            unit(mirror.normal+(glass-mirror.centre)*mirror.curvature)};
+        const float u=(corner==0 || corner==3 ? 1 : -1)*(halfW-radius);
+        const float v=(corner<2 ? 1 : -1)*(halfH-radius);
+        const Point face=across*u+down*v+radial*radius;
+        const Point glass=face-radial*mirror.bevel;
+        const Point sample=glass*sampleScale;
+        mirror.rim[i]={mirror.centre+face,mirror.centre+glass,
+            mirror.centre+sample,unit(mirror.normal+sample*curvature)};
     }
 }
 
 void drawMirror(const Cabin& cab, Mirror& mirror) {
-    const float bevel=cab.halfWidth*.009f;
+    const float bevel=mirror.bevel;
     const Point centre=mirror.centre, normal=mirror.normal;
     const Point origin=local.project(centre);
     const Point x=local.project(centre+mirror.across)-origin, y=local.project(centre+mirror.down)-origin;
@@ -312,7 +327,7 @@ void drawMirror(const Cabin& cab, Mirror& mirror) {
     for (int i=0;i<mirrorVertices;++i) {
         const auto& p=mirror.rim[i];
         const Point glass = local.project(p.glass);
-        rim[i]={local.project(p.face),glass-thickness,glass,texture ? uv(p.glass,p.normal) : UV{}};
+        rim[i]={local.project(p.face),glass-thickness,glass,texture ? uv(p.sample,p.normal) : UV{}};
     }
     const auto middle=texture ? uv(centre,normal) : UV{};
     if (texture) mirrorTexture(mirror.reset,0);
@@ -392,9 +407,10 @@ void markMirrorAttachments(std::vector<SourceFace>& faces, const SVECTOR* vertic
 }
 
 std::vector<SourceFace> readCabinFaces(const MODEL& model, const unsigned char* polygons,
-                                      const SVECTOR* vertices, float halfWidth, Bounds& sideWindows) {
+                                      const SVECTOR* vertices, const Bounds& body, float metre, Bounds& sideWindows) {
     std::vector<SourceFace> faces(model.num_polys);
     std::array<bool,MAX_DENTING_VERTS> windowMount{};
+    const float halfWidth = (body.hi.x-body.lo.x)*.5f;
     const float mirrorSize = .4f*halfWidth;
     for (auto& face : faces) {
         const auto* poly = polygons;
@@ -415,7 +431,14 @@ std::vector<SourceFace> readCabinFaces(const MODEL& model, const unsigned char* 
             centreX += vertices[ids[j]].vx;
         }
         const Point a=position(vertices[ids[0]]), b=position(vertices[ids[1]]), c=position(vertices[ids[2]]);
-        face.material = glassPane(name,cross(b-a,c-a),centreX);
+        const Point normal=cross(b-a,c-a);
+        face.material = glassPane(name,normal,centreX);
+        // In Chicago and Rio the front door window uses a door texture.
+        // The shallow strip above it shares the texture and stays opaque.
+        if (tallCabin(body.hi.z-body.lo.z,pane.hi.y-pane.lo.y,metre) &&
+            (!std::strcmp(name,"SDRTOP") || !std::strcmp(name,"DOOR")) &&
+            std::abs(normal.x)>std::abs(normal.z))
+            face.material = centreX>0 ? sideA : sideB;
         if (face.material != solid && pane.span() > mirrorSize) {
             for (int j=0; j<count; ++j)
                 if (std::abs(vertices[ids[j]].vx) > .5f*halfWidth) windowMount[ids[j]] = true;
@@ -462,7 +485,8 @@ void prepare(int slot, MODEL& model, const CAR_MODEL& bodyMesh, const unsigned c
     Bounds body, windscreen, rearWindow, sideWindows;
     for (int i=0; i<model.num_vertices; ++i) body.include(position(vertices[i]));
     cab.halfWidth = (body.hi.x-body.lo.x)*.5f;
-    const auto faces = readCabinFaces(model,polygons,vertices,cab.halfWidth,sideWindows);
+    const float metre = DriveView::firstPersonScale * CityUnitsPerMetre(GameLevel);
+    const auto faces = readCabinFaces(model,polygons,vertices,body,metre,sideWindows);
     struct Edge { int count{}; Point inward{}; };
     std::map<std::array<int,3>,Edge> edges;
     for (const auto& face : faces) {
@@ -544,29 +568,6 @@ void prepare(int slot, MODEL& model, const CAR_MODEL& bodyMesh, const unsigned c
             }
         }
     }
-    const float w=cab.halfWidth;
-    if (mountDistance<1e10f) {
-        cab.wing.centre=cab.wing.mount+Point{side*.185f,-.105f,.044f}*w;
-        cab.wing.halfW=.126f*w;
-        cab.wing.halfH=.085f*w;
-        cab.wing.curvature=.50f/w;
-    }
-    // Hang the interior mirror below the header and towards the driver, on
-    // the cabin side of the sloped windscreen.
-    cab.interior.centre=cab.interior.mount+Point{0,.105f,.10f}*w;
-    cab.interior.halfW=.155f*w;
-    cab.interior.halfH=.060f*w;
-    // Slightly convex glass includes the adjacent lanes in the same rear capture.
-    cab.interior.curvature=.52f/w;
-    const Point neutral=neutralSeat(cab);
-    cab.wing.normal=unit(unit(neutral-cab.wing.centre)+unit({side*.19f,.018f,1}));
-    // Aim below the horizon so a car pulling up behind stays in the glass.
-    cab.interior.normal=unit(unit(neutral-cab.interior.centre)+unit({0,.033f,1}));
-    // Place the shared capture just beyond the boot so the player's roof
-    // cannot obscure the middle mirror or the inner edge of the wing mirror.
-    cab.capture={0,neutral.y,body.hi.z+1};
-    if (cab.wing.halfW) buildMirror(cab.wing,w);
-    buildMirror(cab.interior,w);
     float nearestCowl = windscreen.lo.z;
     // Give adjoining strips a shared inner corner, including where the
     // windscreen changes slope between its centre and the sides.
@@ -608,14 +609,39 @@ void prepare(int slot, MODEL& model, const CAR_MODEL& bodyMesh, const unsigned c
     const float eyeToCowl = cab.seat.z-windscreen.lo.z;
     const float clearDepth = std::max(0.f,cab.seat.z-nearestCowl);
     const float reach = std::min({.56f*eyeToCowl,.92f*cab.halfWidth,.70f*clearDepth});
-    cab.wheelRadius = std::min(.34f*cab.halfWidth,.47f*reach);
-    // Keep the top of the rim just above the sightline to the scuttle.
+    // A 40 cm rim at the seated VR scale, smaller where the dash limits reach.
+    const float rimRadius = .20f * metre;
+    cab.wheelRadius = std::min({rimRadius,.34f*cab.halfWidth,.47f*reach});
+    // Fit the seat and column along model Z. The wheel height, diameter
+    // and dashboard still follow the original windscreen geometry.
+    const auto fit = fitSeat(setback, reach, metre);
+    cab.seat.z -= fit.advance;
     cab.wheelCentre = {cab.seat.x, cab.seat.y+.94f*cab.wheelRadius+
-        .58f*(windscreen.hi.y-cab.seat.y)*reach/std::max(1.f,eyeToCowl), cab.seat.z-reach};
+        .58f*(windscreen.hi.y-cab.seat.y)*reach/std::max(1.f,eyeToCowl), cab.seat.z-fit.wheelReach};
     // The ends of a curved dash can be much closer than its centre. Reserve
     // space for the tilted rim and attach the column under the dash lip.
     cab.dashDepth = std::clamp(clearDepth-reach-.45f*cab.wheelRadius-2.f,0.f,.40f*cab.halfWidth);
-    cab.columnLength = (eyeToCowl-reach-cab.dashDepth)/(.94f*std::max(1.f,cab.wheelRadius))+.2f;
+    const float columnDepth = cab.wheelCentre.z-windscreen.lo.z-cab.dashDepth;
+    cab.columnLength = columnDepth/(.94f*std::max(1.f,cab.wheelRadius))+.2f;
+
+    const Point neutral=neutralSeat(cab);
+    const float w=cab.halfWidth;
+    if (mountDistance<1e10f) {
+        const bool truck=tallCabin(body.hi.z-body.lo.z,span.y,metre);
+        cab.wing.centre=cab.wing.mount+Point{side*.185f,-.105f,.044f}*w;
+        if (truck) cab.wing.centre.y=neutral.y+.16f*metre;
+        cab.wing.normal=unit(unit(neutral-cab.wing.centre)+unit({side*.19f,.018f,1}));
+        buildMirror(cab.wing,truck ? truckMirror : wingMirror,metre,w);
+    }
+    // Hang the interior mirror below the header on the cabin side of the windscreen.
+    cab.interior.centre=cab.interior.mount+Point{0,.105f,.10f}*w;
+    // Aim below the horizon so a car pulling up behind stays in the glass.
+    cab.interior.normal=unit(unit(neutral-cab.interior.centre)+unit({0,.033f,1}));
+    buildMirror(cab.interior,interiorMirror,metre,w);
+    // Place the shared capture just beyond the boot so the player's roof
+    // cannot obscure the middle mirror or the inner edge of the wing mirror.
+    cab.capture={0,neutral.y,body.hi.z+1};
+
     // Round convex corners of each opening, including both sides of a
     // centre pillar. Straight seams and diagonals within a pane stay open.
     for (const auto& [key,neighbours] : joints) {
@@ -670,7 +696,7 @@ VECTOR eye(const CAR_DATA& car) {
 }
 
 static bool visible(const Mirror& mirror) {
-    return mirror.halfW > 0 && !outsidePlanes(local.project(mirror.centre),mirror.radius*local.scale);
+    return mirror.radius > 0 && !outsidePlanes(local.project(mirror.centre),mirror.radius*local.scale);
 }
 
 void placeMirrorCamera(const CAR_DATA& car) {

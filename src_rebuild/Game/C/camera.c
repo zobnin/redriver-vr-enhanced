@@ -699,9 +699,8 @@ void PlaceCameraInCar(PLAYER *lp, int BumperCam)
 		if (pPlayerPed)
 		{
 #ifdef REDRIVER2_ENHANCED
-			// The standing origin is 130 units high; civilian eyes are about 210.
-			// OpenXR supplies head movement around that neutral eye level.
-			viewer_position.vy = 130 - CityLength(GameLevel, 210);
+			// Tanner's standing origin is 130 units above ground in both games.
+			viewer_position.vy = 130 - DriveView::standingEyeHeight(CityUnitsPerMetre(GameLevel));
 #else
 			viewer_position.vy += pPlayerPed->head_pos - 25;
 #endif

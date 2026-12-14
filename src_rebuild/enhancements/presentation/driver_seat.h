@@ -1,10 +1,27 @@
 #pragma once
+#include <algorithm>
 #include "driver2.h"
 
 struct DriveView;
 struct QuestEyePoint;
 
 namespace DriverSeat {
+// A stretched limousine still has passenger-car windows.
+inline bool tallCabin(float bodyLength, float glassHeight, float metre) {
+    return bodyLength > 6.f * metre && glassHeight > .9f * metre;
+}
+
+struct SeatFit {
+    float advance, wheelReach;
+};
+
+inline SeatFit fitSeat(float setback, float reach, float metre) {
+    // Keep clearance behind the windscreen header and stop sliding the seat
+    // forward when the wheel is 40 cm away. Extend the column in longer cars.
+    const float advance = std::min({.08f * metre, .5f * setback, std::max(0.f, reach - .40f * metre)});
+    return {advance, std::min(reach - advance, .42f * metre)};
+}
+
 // Cleared on each player camera update, including cuts to a scripted camera.
 extern CAR_DATA* subject;
 extern int lookYaw;

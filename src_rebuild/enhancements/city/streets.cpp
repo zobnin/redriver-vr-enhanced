@@ -8,6 +8,7 @@
 #include "driver2.h"
 #include "driver1/runtime/materials.h"
 #include "streets.h"
+#include "cabin_test.h"
 #include "performance_mode.h"
 #include "street_events.h"
 #include "street_population.h"
@@ -1489,7 +1490,8 @@ void QuestResetStreets() {
     const bool drivingGame = GameType >= GAME_PURSUIT && GameType <= GAME_SURVIVAL;
     const bool story = GameType == GAME_MISSION || GameType == GAME_REPLAYMISSION || GameType == GAME_CONTINUEMISSION;
     const bool otherGame = GameType == GAME_COPSANDROBBERS || GameType == GAME_CAPTURETHEFLAG || GameType == GAME_SECRET;
-    enabled = !gDemoLevel && unsigned(GameLevel) < CITY_COUNT && (story || GameType == GAME_TAKEADRIVE || drivingGame || otherGame);
+    enabled = !gDemoLevel && !CabinTest::active() && unsigned(GameLevel) < CITY_COUNT &&
+              (story || GameType == GAME_TAKEADRIVE || drivingGame || otherGame);
     if (QuestBenchmarkActive()) rideSeed = 0x44525632u;
     rideSeed = rideSeed * 1664525u + 1013904223u + uint32_t(GameLevel);
     rideSeed = QuestResetStreetEvents(rideSeed, enabled && GameLevel != CITY_TRAIN);

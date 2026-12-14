@@ -27,6 +27,7 @@
 #include "draw.h"
 #ifdef REDRIVER2_ENHANCED
 #include "drive.h"
+#include "cabin_test.h"
 #include "foot_controls.h"
 #include "civilian_body.h"
 #include "driver1/runtime/story.h"
@@ -3315,7 +3316,13 @@ void DeActivatePlayerPedestrian(LPPEDESTRIAN pPed)
 		return;
 
 	if (cp->ap.model == SPECIAL_CAR_SLOT)
+	{
 		getIn = FindPointOfCollision(cp, pPed);
+#ifdef REDRIVER2_ENHANCED
+		// The test vehicle drops Tanner beside its centre, behind the cab door.
+		if (!getIn && CabinTest::active()) getIn = TannerCanEnterCar(cp, distToCarSq);
+#endif
+	}
 	else if (cp && TannerCanEnterCar(cp, distToCarSq))
 		getIn = 1;
 

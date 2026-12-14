@@ -11,6 +11,7 @@
 #include "performance.h"
 #include "city_gpu.h"
 #include "ped_gallery.h"
+#include "cabin_test.h"
 #include "foot_controls.h"
 #include "pedals.h"
 #include "driver2.h"
@@ -149,6 +150,7 @@ struct DisplayedEye {
     VECTOR eye{}, origin{};
     MATRIX rotation{};
     int subject = -2, yaw{};
+    float trackingScale = 1.f;
 };
 DisplayedEye displayedEye, flightStart;
 int flightTick = -1;
@@ -161,6 +163,10 @@ DisplayedEye currentEye() {
     DisplayedEye pose;
     pose.eye = camera_position;
     pose.rotation = camera_matrix;
+    // The pedestrian already owns the view while the door animation still
+    // holds the car ID. Camera 2 alone also matches the bumper view.
+    const bool firstPersonOnFoot = MainPlayer.pPed && MainPlayer.cameraView == firstPersonView && playerOwnsCamera();
+    if (DriverSeat::subject || firstPersonOnFoot) pose.trackingScale = DriveView::firstPersonScale;
     pose.subject = MainPlayer.pPed ? -1 : MainPlayer.playerCarId;
     if (pose.subject >= 0) {
         const auto& car = car_data[pose.subject];
@@ -193,7 +199,7 @@ void startFlight(char from, char to) {
 }
 
 void presentFlight(float alpha) {
-    const auto to = currentEye();
+    auto to = currentEye();
     const float elapsed = FrameCnt - 1 - flightTick + alpha;
     if (flightTick < 0 || elapsed >= flightTicks || flightStart.subject != to.subject || !playerOwnsCamera()) {
         flightTick = -1;
@@ -203,6 +209,9 @@ void presentFlight(float alpha) {
         const float halfYaw = DIFF_ANGLES(flightStart.yaw, to.yaw) * (3.14159265f / 4096.f);
         const rp::Quaternion turn(0, std::sin(halfYaw), 0, std::cos(halfYaw));
         const auto& a = flightStart;
+        // Crossing a window changes which mesh is drawn. Keep stereo depth
+        // continuous there, including when another switch interrupts the flight.
+        to.trackingScale = a.trackingScale + (to.trackingScale - a.trackingScale) * mix;
         const auto offset = turn * rp::Vector3(a.eye.vx-a.origin.vx, a.eye.vy-a.origin.vy, a.eye.vz-a.origin.vz);
         auto coord = [mix](int origin, float start, int dest) {
             return origin + int(std::lround(start*(1.f-mix) + (dest-origin)*mix));
@@ -334,7 +343,7 @@ unsigned QuestFootMovement() { return footMovement; }
 
 // Every view in one displayed frame shares the interpolated world, light list
 // and shadow maps. EndDriveFrame restores authoritative poses before the next tick.
-void BeginDriveFrame(float alpha, const DriveView& listener, int cutsceneFade) {
+void BeginDriveFrame(float alpha, DriveView listener, int cutsceneFade) {
     streetFrameFraction = alpha;
     cutsceneSkipFade = cutsceneFade;
     if (QuestInPedGallery()) {
@@ -348,6 +357,7 @@ void BeginDriveFrame(float alpha, const DriveView& listener, int cutsceneFade) {
         simulationSeat = DriverSeat::subject;
         simulationView = MainPlayer.cameraView;
         presentFlight(alpha);
+        listener.scalePosition(displayedEye.trackingScale);
         stereoCentre = camera_position;
         int offset[3];
         for (int i = 0; i < 3; ++i) {
@@ -488,8 +498,13 @@ void DriveTick(const DriveInput& input) {
                             LevelNames[GameLevel], gTimeOfDay, gCurrentMissionNumber);
         flightTick = -1;
         displayedEye.subject = -2;
-        carView = char(QuestBenchmarkActive() ? QuestBenchmarkCamera() : PreferredCamera(false));
-        footView = char(PreferredCamera(true));
+        if (CabinTest::active()) {
+            carView = driverSeatView;
+            footView = firstPersonView;
+        } else {
+            carView = char(QuestBenchmarkActive() ? QuestBenchmarkCamera() : PreferredCamera(false));
+            footView = char(PreferredCamera(true));
+        }
         if (hadPlayerCamera) selectPlayerView(playerView);
         QuestAppearance::resetCars();
         QuestInitPassEffects();
@@ -518,7 +533,7 @@ void DriveTick(const DriveInput& input) {
         else playerView = chaseView;
         startFlight(from, playerView);
         selectPlayerView(playerView);
-        if (!QuestBenchmarkActive() && !SavePreferredCamera(onFoot, DriveCamera(playerView)))
+        if (!CabinTest::active() && !QuestBenchmarkActive() && !SavePreferredCamera(onFoot, DriveCamera(playerView)))
             PortLog(PortLogLevel::error, "REDRIVER2-VR", "Could not save camera preference");
         PortLog(PortLogLevel::info, "REDRIVER2-VR", "Camera switched to %s",
                             playerView == chaseView ? "chase" : playerView == driverSeatView ? "driver seat" : "first-person");
@@ -573,7 +588,7 @@ void DriveTick(const DriveInput& input) {
     QuestStepLights();
     if (!Driver1::Credits::active()) {
         QuestStepStreets(horn && !gStopPadReads);
-        QuestStepCrossTraffic();
+        if (!CabinTest::active()) QuestStepCrossTraffic();
     }
     QuestStepCivilianStances();
     SetDispMask(1);
@@ -606,6 +621,7 @@ static void drawDriveWorld(const VECTOR& basePosition, bool rear, bool mirrorCit
     DrawAllTheCars(0);
     if (!rear && DriverSeat::subject) DriverSeat::draw(*DriverSeat::subject,streetFrameFraction);
     if (Driver1::Credits::active()) Driver1::Credits::drawTraffic(streetFrameFraction);
+    else if (CabinTest::active()) CabinTest::drawMarkings();
     else QuestDrawCrossTraffic(streetFrameFraction);
     DrawDrivingGames();
     DrawThrownBombs();
@@ -707,8 +723,10 @@ static void renderView(const VECTOR& skyOrigin, float horizontalHalfAngle, bool 
     PsyX_EndScene();
 }
 
-void DrawDriveView(const DriveView& eye) {
+void DrawDriveView(DriveView eye) {
     if (Driver1::Flyby::showingTitle()) return;
+    // The street camera and the floating-point cabin transform share this eye.
+    if (!QuestInPedGallery()) eye.scalePosition(displayedEye.trackingScale);
     const VECTOR basePosition = camera_position;
     const SVECTOR baseAngles = camera_angle;
     const MATRIX baseCamera = camera_matrix;

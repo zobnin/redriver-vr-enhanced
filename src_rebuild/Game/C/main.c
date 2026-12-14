@@ -12,6 +12,7 @@
 #include <vector>
 #include "drive.h"
 #include "ride_menu.h"
+#include "cabin_test.h"
 #include "performance.h"
 #include "ped_gallery.h"
 #include "foot_controls.h"
@@ -494,6 +495,7 @@ void State_GameInit(void* param)
 
 	LoadMission(gCurrentMissionNumber);
 #ifdef REDRIVER2_ENHANCED
+	if (CabinTest::active()) CabinTest::prepare();
 	QuestResetProps();
 	if (!QuestBeginRideTracks(GameLevel)) {
 		QuestStoryError("Could not clear tyre marks");
@@ -673,6 +675,7 @@ void State_GameInit(void* param)
 	}
 
 #ifdef REDRIVER2_ENHANCED
+	if (CabinTest::active()) CabinTest::parkCars();
 	// The PS1 has the chase car in the world before the flyby. The script links its marker later.
 	if (!Driver1Story::initChase()) {
 		QuestStoryError("Could not load the Driver 1 chase car or recording");
@@ -861,6 +864,7 @@ void DrivePhysicsTick(bool gameTick, float fraction)
 static void UpdateCivilianSpawns()
 {
 #ifdef REDRIVER2_ENHANCED
+	if (CabinTest::active()) return;
 	if (IsDriver1City(GameLevel) && Driver1::stepChaseTraffic())
 		return;
 #endif
