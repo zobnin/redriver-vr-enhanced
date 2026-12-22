@@ -1,0 +1,48 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "system": "PS1",
+  "type": "port",
+  "project": "REDRIVER: VR ENHANCED",
+  "status": "released",
+  "targets": [
+    "Linux",
+    "Meta Quest 3"
+  ],
+  "toolchain": [
+    "PsyCross",
+    "SDL",
+    "OpenXR"
+  ],
+  "maintainers": [
+    {
+      "name": "zobnin",
+      "link": "https://github.com/zobnin"
+    }
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/zobnin/redriver-vr-enhanced/releases"
+    },
+    {
+      "label": "REDRIVER2 (upstream)",
+      "url": "https://github.com/OpenDriver2/REDRIVER2"
+    },
+    {
+      "label": "Redriver ReExtended",
+      "url": "https://github.com/E75/Redriver_ReExtended"
+    }
+  ],
+  "tags": [
+    "VR",
+    "standalone",
+    "racing"
+  ],
+  "game": "Driver",
+  "original": {
+    "region": "USA",
+    "serial": "SLUS-00842"
+  },
+  "approach": "Native source port of Driver with its own mission and vehicle runtime and a shared REDRIVER2 renderer, including standalone OpenXR VR.",
+  "notes": "The original story campaign is playable from start to finish. Take a Ride and Driving Games are supported. Both US PlayStation pressings are accepted. Import the Driver 2 game data first, then your own US Driver disc (SLUS_008.42). A raw Mode 2 image preserves the original story films and phone calls. Tested on Linux and Meta Quest 3."
+}
